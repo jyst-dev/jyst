@@ -17,9 +17,12 @@ Jyst is maintained with a strict focus on native macOS performance, simplicity, 
 
 ## 2. Development Setup
 
+* **Read the spec:** Product and architecture decisions live in [`docs/SPEC.md`](docs/SPEC.md).
 * **Requirements:** Mac with Apple Silicon (M1+), macOS 14.2+, and Xcode 16+.
-* **Keep dependencies minimal:** Do not introduce heavy third-party packages or background runtimes without prior approval.
+* **Planned layout:** SwiftPM package (`JystAudio`, `JystCore`, `JystMCP`, `jyst` CLI) with a thin Xcode app target; unit tests via `swift test`.
+* **Keep dependencies minimal:** Do not introduce heavy third-party packages or background runtimes without prior approval. Record every adopted direct dependency (with verified license) in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 * **Test audio & permissions:** Any change touching `Core Audio Taps`, `AVAudioEngine`, or Keychain storage must be verified on real hardware (including AirPods/Bluetooth switching).
+* **Release pipeline:** Builds are Developer ID–signed, notarized, and distributed through GitHub Actions, Sparkle 2 appcast, and the Homebrew cask. Never commit signing certificates, notarization credentials, or Sparkle private keys.
 
 ---
 
