@@ -86,7 +86,18 @@ Match `docs/SPEC.md` §2:
 - `platforms: [.macOS("14.2")]`
 - Strict concurrency complete
 
-CI runs `swift build` → `swift test` → `swift format lint --strict` → `periphery scan` → a concurrency-check job that fails on any new strict-concurrency diagnostic (pattern adapted from `rokib16x/listnr`).
+CI runs `swift build` → `swift test` → `swift format lint --strict` → `periphery scan` → a concurrency-check job that fails on any new strict-concurrency diagnostic (pattern adapted from `rokib16x/listnr`). Security scans (CodeQL) **do not run in CI** — they run locally before a PR is opened; see below.
+
+### Local security scan (before opening a PR)
+
+Jyst does not run CodeQL in GitHub Actions: GitHub-hosted macOS arm64 runners regularly fail to acquire a runner within the queue window, blocking PRs on an infrastructure problem rather than a code problem. Instead, the scan runs locally — install once with `brew install --cask codeql && codeql pack download codeql/swift-queries`, then before opening a PR:
+
+```bash
+codeql database create .codeql-db --language=swift --source-root=. --command="swift build" --overwrite
+codeql database analyze .codeql-db codeql/swift-queries --format=sarif-latest --output=.codeql.sarif --sarif-category=swift
+```
+
+The scan must report zero findings before merge. `.codeql-db/` and `.codeql.sarif` are git-ignored.
 
 ## Copy Policy for Reference Repos
 
