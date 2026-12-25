@@ -46,7 +46,8 @@ Three MIT-licensed macOS meeting transcribers inform Jyst's architecture (see §
 - **Permissions requested:** Microphone (`AVAudioEngine`) and System Audio Recording (Core Audio Taps). **No Screen Recording permission.** No Accessibility permission.
 - **Distribution:** Homebrew cask `jyst-dev/tap/jyst` + signed/notarized `.dmg` via GitHub Releases.
 - **Auto-updates:** Users update via `brew upgrade` or by replacing the DMG in v0.1.0. Sparkle 2 arrives in v0.2.0.
-- **App size target:** ~20 MB excluding the downloaded Parakeet model.
+- **App size:** target ~20 MB, hard limit 25 MB, excluding the downloaded Parakeet model. Enforced by the release size check (§13).
+- **Lightweight by default:** anything large is an optional download that the user starts, with its size shown first. Never bundle it or download it automatically. Jyst stays useful without it, and it can be added later.
 
 ## 5. Architecture & Project Layout
 
@@ -314,6 +315,7 @@ v0.2.0 ships a local read-only MCP stdio server (`jyst mcp`) exposing `list_meet
 
 ## 13. Release, Signing & Distribution
 - **CI/release pipeline:** GitHub Actions builds the app, Developer ID signs it, notarizes and staples the app/DMG, publishes the DMG via GitHub Releases, and updates the Homebrew cask in `jyst-dev/tap`.
+- **Release size check:** after the release build is signed, and before anything is published, the pipeline measures `Jyst.app` and the DMG and prints both sizes. The release fails if either is over 25 MB (25,000,000 bytes; for the app, the sum of its file sizes). The local fallback runs the same check. Raising the limit is a spec change, not a CI tweak.
 - **Secrets:** Developer ID certificate, notarization credentials, and tap repo token live only in GitHub Actions secrets — never in the repo.
 - **Local fallback:** release may be run locally with the same sign → notarize → staple → publish steps if CI is unavailable.
 - **Auto-updates:** Sparkle 2 with a signed EdDSA appcast lands in v0.2.0. v0.1.0 relies on `brew upgrade` or manual DMG replacement.
@@ -365,6 +367,7 @@ Verbatim copies, each with attribution header and `THIRD-PARTY-NOTICES.md` entry
 - [ ] Verify exact UI copy for consent reminder, Copy consent notice (§10.2), and “Nothing recorded”.
 - [ ] Verify the menu bar item, every popover state, Settings, and first run against §10.4–§10.10 in light and dark mode, including a call longer than one hour and a lane warning.
 - [ ] Verify all three choices in the quit dialog, and that quitting while transcribing, a restart, or a crash loses no audio and transcription resumes on next launch (§10.6).
+- [ ] Verify the release size check passes, and that it fails the build when given an app over 25 MB (§13).
 - [ ] Verify macOS 14.2 minimum build and run on real Apple Silicon hardware.
 - [ ] Verify end-to-end recording of a native Zoom call and a native Teams call.
 - [ ] GitHub Actions release workflow verified end-to-end: signed + notarized DMG + Homebrew cask update.

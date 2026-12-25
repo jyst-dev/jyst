@@ -32,6 +32,7 @@
 - **Note format & title:** Flat YAML frontmatter with `format_version: 1`, parser-tolerant of unknown keys, + timestamped speaker-labeled transcript. Filename `<App> - YYYY-MM-DD HH-mm.md` (summary-derived titles return in v0.2.0).
 - **MCP:** Deferred to v0.2.0. Will use `modelcontextprotocol/swift-sdk`.
 - **Consent UX:** one-time first-run reminder card + persistent **Copy consent notice** button (exact copy in `docs/SPEC.md` §10.2) + visible menu bar recording indicator.
+- **Lightweight by default:** anything large is an optional, user-started download with its size shown. Never bundled, never automatic. Release builds fail if `Jyst.app` or the DMG is over 25 MB (`docs/SPEC.md` §4, §13).
 - **Releases:** Homebrew cask + notarized DMG via GitHub Actions. Developer ID signs, notarizes, staples. Sparkle 2 auto-updates deferred to v0.2.0.
 - **Swift toolchain:** `swift-tools-version: 6.2`, `swiftLanguageModes: [.v6]`, `.treatAllWarnings(as: .error)` per target, `platforms: [.macOS("14.2")]`. Strict concurrency complete.
 
