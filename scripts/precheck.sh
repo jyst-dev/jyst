@@ -71,52 +71,89 @@ bold "==> toolchain pin check (SPEC §2)"
 # would weaken the build without breaking it. `swift package dump-package`
 # exposes the parsed manifest as JSON — authoritative, immune to the fact
 # that Package.swift's header comment echoes these settings verbatim.
+#
+# Checks both the root package and each path-local subpackage under
+# Packages/. A re-vendor that silently relaxes the pins in the subpackage
+# would otherwise sneak past; the per-file "Adapted from …" header is the
+# only other signal, and it rots.
 python3 - <<'PY'
 import json, subprocess, sys
+from pathlib import Path
 
-try:
-    raw = subprocess.check_output(
-        ["swift", "package", "dump-package"], stderr=subprocess.PIPE
-    )
-except subprocess.CalledProcessError as exc:
-    sys.stderr.write("precheck: swift package dump-package failed:\n")
-    sys.stderr.write(exc.stderr.decode("utf-8", "replace"))
-    sys.exit(1)
+# Subpackage carve-outs: targets declared in a non-Swift language legitimately
+# have no Swift settings and are skipped by the warnings-as-error check.
+PACKAGES = [
+    ("root", ".", set()),
+    (
+        "AudioTapLib",
+        "Packages/AudioTap",
+        {"CExceptionCatcher", "CMicInput"},
+    ),
+]
 
-pkg = json.loads(raw)
-errors = []
+def check(label, path, non_swift_targets):
+    try:
+        raw = subprocess.check_output(
+            ["swift", "package", "--package-path", path, "dump-package"],
+            stderr=subprocess.PIPE,
+        )
+    except subprocess.CalledProcessError as exc:
+        sys.stderr.write(
+            f"precheck: swift package dump-package failed for {label}:\n"
+        )
+        sys.stderr.write(exc.stderr.decode("utf-8", "replace"))
+        sys.exit(1)
 
-tools_version = (pkg.get("toolsVersion") or {}).get("_version")
-if tools_version != "6.2.0":
-    errors.append(f"toolsVersion must be 6.2.0 (got {tools_version!r})")
+    pkg = json.loads(raw)
+    errors = []
 
-platforms = pkg.get("platforms") or []
-expected_platforms = [{"platformName": "macos", "version": "14.2", "options": []}]
-if platforms != expected_platforms:
-    errors.append(
-        f"platforms must be exactly [.macOS(\"14.2\")] (got {platforms!r})"
-    )
+    tools_version = (pkg.get("toolsVersion") or {}).get("_version")
+    if tools_version != "6.2.0":
+        errors.append(f"toolsVersion must be 6.2.0 (got {tools_version!r})")
 
-langs = pkg.get("swiftLanguageVersions") or []
-if langs != ["6"]:
-    errors.append(f"swiftLanguageModes must be exactly [.v6] (got {langs!r})")
-
-for target in pkg.get("targets") or []:
-    name = target.get("name", "<unnamed>")
-    settings = target.get("settings") or []
-    has_warnings_as_error = any(
-        (s.get("kind") or {}).get("treatAllWarnings", {}).get("_0") == "error"
-        and s.get("tool") == "swift"
-        for s in settings
-    )
-    if not has_warnings_as_error:
+    platforms = pkg.get("platforms") or []
+    expected_platforms = [
+        {"platformName": "macos", "version": "14.2", "options": []}
+    ]
+    if platforms != expected_platforms:
         errors.append(
-            f"target {name!r} must apply .treatAllWarnings(as: .error) in swiftSettings"
+            f"platforms must be exactly [.macOS(\"14.2\")] (got {platforms!r})"
         )
 
-if errors:
-    print("precheck: Package.swift drifted from SPEC §2 toolchain pins:", file=sys.stderr)
-    for err in errors:
+    langs = pkg.get("swiftLanguageVersions") or []
+    if langs != ["6"]:
+        errors.append(f"swiftLanguageModes must be exactly [.v6] (got {langs!r})")
+
+    for target in pkg.get("targets") or []:
+        name = target.get("name", "<unnamed>")
+        if name in non_swift_targets:
+            continue
+        settings = target.get("settings") or []
+        has_warnings_as_error = any(
+            (s.get("kind") or {}).get("treatAllWarnings", {}).get("_0") == "error"
+            and s.get("tool") == "swift"
+            for s in settings
+        )
+        if not has_warnings_as_error:
+            errors.append(
+                f"target {name!r} must apply .treatAllWarnings(as: .error) in swiftSettings"
+            )
+
+    return errors
+
+all_errors = []
+for label, path, exempt in PACKAGES:
+    if not Path(path, "Package.swift").exists():
+        continue
+    for err in check(label, path, exempt):
+        all_errors.append(f"[{label}] {err}")
+
+if all_errors:
+    print(
+        "precheck: Package.swift drifted from SPEC §2 toolchain pins:",
+        file=sys.stderr,
+    )
+    for err in all_errors:
         print(f"  - {err}", file=sys.stderr)
     sys.exit(1)
 PY
@@ -147,16 +184,40 @@ codeql database analyze "$CODEQL_DB" codeql/swift-queries \
     --sarif-category=swift
 
 # Fail fast on any CodeQL finding. SARIF structure: runs[].results[].
-finding_count=$(python3 -c "
+# Vendored code under Packages/ is not re-litigated — any finding whose
+# PRIMARY artifact URI starts with Packages/ is skipped. Primary-only
+# so that a result whose sink is in Sources/ and whose related step
+# happens to pass through Packages/ is still counted.
+finding_count=$(python3 - "$CODEQL_SARIF" <<'PY'
 import json, sys
-with open('$CODEQL_SARIF') as f:
-    d = json.load(f)
-print(sum(len(r.get('results', [])) for r in d.get('runs', [])))
-")
+
+def is_vendored(result):
+    locations = result.get("locations") or []
+    if not locations:
+        return False
+    primary = locations[0]
+    uri = (
+        (primary.get("physicalLocation") or {})
+        .get("artifactLocation", {})
+        .get("uri", "")
+    )
+    return uri.startswith("Packages/")
+
+with open(sys.argv[1]) as f:
+    doc = json.load(f)
+
+total = 0
+for run in doc.get("runs", []):
+    for result in run.get("results", []):
+        if not is_vendored(result):
+            total += 1
+print(total)
+PY
+)
 
 if [[ "$finding_count" -gt 0 ]]; then
     echo >&2
-    bold "precheck: CodeQL reported $finding_count finding(s). See $CODEQL_SARIF."
+    bold "precheck: CodeQL reported $finding_count non-vendored finding(s). See $CODEQL_SARIF."
     exit 1
 fi
 
@@ -176,23 +237,26 @@ bold "==> periphery scan (dead-code detection)"
 # Gate on the JSON output being an empty array — stable across locales
 # and does not depend on prose that may change between versions.
 #
-# `|| true` keeps `set -e` from killing the script silently if Periphery
-# itself ever starts exiting non-zero (we would lose the output and the
-# user would see nothing).
-periphery_out=$(mktemp -t jyst-periphery.XXXXXX)
-trap 'rm -f "$periphery_out"' EXIT
-periphery scan --format json >"$periphery_out" 2>&1 || true
-cat "$periphery_out"
+# stdout and stderr are captured to separate files so the JSON parser
+# never sees stderr noise ("warning: When using the '--index-store-path'",
+# future deprecation warnings) that could contain a stray '[' and derail
+# raw.find("["). `|| true` keeps `set -e` from killing the script silently
+# if Periphery itself ever starts exiting non-zero (we would lose the
+# output and the user would see nothing).
+periphery_out=$(mktemp -t jyst-periphery-out.XXXXXX)
+periphery_err=$(mktemp -t jyst-periphery-err.XXXXXX)
+trap 'rm -f "$periphery_out" "$periphery_err"' EXIT
+periphery scan --format json >"$periphery_out" 2>"$periphery_err" || true
+cat "$periphery_err" >&2
 finding_count=$(python3 - "$periphery_out" <<'PY'
 import json, sys
 with open(sys.argv[1]) as f:
-    raw = f.read()
-start = raw.find("[")
-if start < 0:
+    raw = f.read().strip()
+if not raw:
     print("ERR_NO_JSON")
     sys.exit(0)
 try:
-    print(len(json.loads(raw[start:])))
+    print(len(json.loads(raw)))
 except Exception as exc:
     print(f"ERR_PARSE:{exc}")
 PY
