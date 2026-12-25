@@ -23,10 +23,11 @@
 | Empty / no-speech captures | If no speech is detected, delete the audio and show a brief **“Nothing recorded”** notice. No note is written. |
 | Tier-1 apps (v0.1.0) | **Native Zoom and native Microsoft Teams only.** Browser calls (Google Meet, browser Zoom/Teams) and other apps are **deferred to v0.2.0**. |
 | App UI surface | **Menu bar popover + Settings.** No main library window in v0.1.0; notes are browsed in Finder/Obsidian. |
+| Visual design | Two-bar mark in the menu bar; the item **widens to show a red dot and elapsed time while recording**. Lane colors: apricot for `You`, aqua for `Others`. Full design in §10.4–§10.8. |
 | Code layout | SwiftPM package (`JystAudio`, `JystCore`) + thin Xcode app target (`JystApp`). `Packages/AudioTap/` is a path-local SwiftPM subpackage vendored from `pasrom/meeting-transcriber` (MIT). CLI (`jyst`) and MCP (`JystMCP`) targets return with v0.2.0. Unit tests run with `swift test`. |
 | Markdown format | Flat YAML frontmatter with `format_version: 1`, parser-tolerant of unknown keys, + timestamped speaker-labeled transcript. **Filename:** `<App> - YYYY-MM-DD HH-mm.md`. Summary-derived titles return with summarization in v0.2.0. |
 | Silence timeout | **60 seconds** default, configurable in Settings. |
-| Consent UX | One-time first-run consent reminder card, persistent **Copy consent notice** button (exact copy in §10.1), clear recording indicator in the menu bar. |
+| Consent UX | One-time first-run consent reminder card, persistent **Copy consent notice** button (exact copy in §10.2), clear recording indicator in the menu bar. |
 | Releases & distribution | **Homebrew cask + notarized DMG via GitHub Releases.** GitHub Actions builds, Developer ID signs the app, notarizes and staples the DMG, updates the Homebrew cask. Sparkle 2 auto-updates **deferred to v0.2.0**. |
 | Swift toolchain | `swift-tools-version: 6.2`, `swiftLanguageModes: [.v6]`, `.treatAllWarnings(as: .error)` per target, `platforms: [.macOS("14.2")]`. Strict concurrency complete, warnings-as-errors in both manifest and CI. |
 
@@ -84,7 +85,7 @@ CLI (`jyst`) and MCP (`JystMCP`) modules return with v0.2.0 when MCP lands.
 
 ### 6.4 TCC Health & Audio Diagnostics
 - Monitor buffer delivery and RMS levels per channel independently.
-- Surface a visual warning in the menu bar icon (e.g., red tint on top/bottom bars) if one channel drops to zero buffers or digital silence while the other is active.
+- Surface an amber warning symbol in the menu bar item and on the affected lane in the popover (§10.4, §10.5) if one channel drops to zero buffers or digital silence while the other is active. Red is reserved for the recording dot.
 - Distinguish *denied* from *broken/desynced* permissions in the diagnostics panel.
 
 ### 6.5 AirPods / Bluetooth Protection
@@ -159,7 +160,7 @@ v0.2.0 adds: `{TITLE}`, `{SUMMARY}`, `{ACTION_ITEMS}`, `{DECISIONS}`.
 ## 10. Menu Bar App UX (v0.1.0)
 
 ### 10.1 Surfaces
-- **Menu bar popover:** idle / recording state, elapsed time, lane level indicators, start/stop, detected-app prompt, audio health warnings.
+- **Menu bar popover:** idle / recording state, elapsed time, lane level indicators, start/stop, detected-app prompt, audio health warnings. States and copy in §10.5.
 - **Settings (v0.1.0 surface — all other settings deferred):**
   - Audio input device (mic selection)
   - Auto-record toggle (“Start recording automatically when a call is detected”, off by default)
@@ -176,6 +177,65 @@ The persistent **Copy consent notice** button in the menu/privacy settings copie
 
 ### 10.3 Tone
 Calm, tactile, non-aggressive. Avoid words like *Kill, Cut, Stop-clutter, Overhear*. Show a clear recording indicator whenever capture is active. Empty-state copy: “Nothing recorded”.
+
+### 10.4 Menu Bar Item
+Reference: [`docs/design/states-light.png`](design/states-light.png), [`docs/design/states-dark.png`](design/states-dark.png). The pictures show layout and hierarchy; where they and this text differ, the text wins.
+
+- **Icon:** the two-bar mark ([`docs/design/jyst-mark.svg`](design/jyst-mark.svg)), drawn as a template image so macOS adapts it to the menu bar. The mark itself is identical in every state and never animates.
+- **Not recording:** icon only. This includes idle, call detected, transcribing, and note saved.
+- **Recording:** the item widens to `[icon] [red dot] [elapsed time]`, e.g. `● 41:19`. The dot is system red and steady, not blinking.
+- **Elapsed time:** `MM:SS` under one hour (`04:07`), `H:MM:SS` from one hour (`1:02:03`). Use monospaced digits so the width changes only at the one-hour mark.
+- **Lane warning (§6.4):** an amber warning symbol appears between the icon and the dot. The dot and time stay visible, because recording continues on the healthy lane.
+- **Visible whenever capture is active,** with the popover open or closed. It cannot be turned off.
+- **VoiceOver:** the item reads its state, e.g. “Jyst, recording, 41 minutes”. Do not announce every second.
+
+### 10.5 Popover States
+Sentence case for all labels. Except for the two strings locked in §10.2 and §10.3, this is default copy and may be refined.
+
+| State | Title | Content | Actions |
+| --- | --- | --- | --- |
+| Idle | Ready to record | “Jyst will ask when a Zoom or Teams call starts.” | **Start recording** |
+| Call detected | Zoom call detected / Teams call detected | “Would you like to record this call?” | **Record**, Not now |
+| Recording | Recording Zoom / Recording Teams + elapsed time | One row per lane: name, source, live level | **Stop** |
+| Transcribing | Transcribing | Progress, “Both lanes are being transcribed on this Mac.” | None |
+| Note saved | Note saved | Filename and folder | **Open note**, Show in Finder |
+| No speech | Nothing recorded | None | None |
+
+- **Always at the bottom:** Copy consent notice, Settings… (⌘,), Quit Jyst (⌘Q).
+- **Lane rows:** `You` shows the microphone actually in use (e.g. “Built-in microphone”). `Others` shows the call app (e.g. “Zoom audio”).
+- **Lane warning:** the affected row replaces its level with the amber symbol and says what is wrong in words. Denied and broken/desynced permissions get different text and link to diagnostics (§6.4).
+- **Not now** dismisses the prompt for that call only.
+- **A new recording always takes priority** in the popover. Transcription of an earlier call continues in the background.
+- **Popover position stays fixed** while it is open, even when the menu bar item changes width, so buttons do not move under the pointer.
+
+### 10.6 Closing and Quitting
+- Closing the popover never affects a recording.
+- **Quitting while recording** stops capture and finalizes the audio on disk before the app exits. Transcription resumes the next time Jyst opens.
+- **Quitting while transcribing** keeps the audio and resumes the next time Jyst opens.
+- Audio waiting to be transcribed is never deleted by the retention setting, including *delete immediately*.
+
+### 10.7 Color
+Lane colors identify who is speaking and are used the same way everywhere: `You` is always apricot, `Others` is always aqua.
+
+| Role | Light | Dark |
+| --- | --- | --- |
+| `You` lane fill | `#FFE0BF` | `#4A3A26` |
+| `You` level | `#0C2A31` | `#FFB46A` |
+| `Others` lane fill | `#C9EEEF` | `#134650` |
+| `Others` level | `#0C2A31` | `#9FDFE2` |
+| Primary button (white label) | `#0F4A56` | `#1F7485` |
+| Warning text | `#8A5200` | `#FFC04D` |
+
+- **Brand colors:** apricot `#FFB46A`, aqua `#9FDFE2`, petrol `#0F4A56`.
+- **Red means recording, amber means something needs attention.** Never swap them.
+- Color is never the only signal: lanes are always named, and warnings always have a symbol and text.
+- Text on lane fills keeps a contrast ratio of at least 4.5:1.
+
+### 10.8 Native Feel
+- Use the system font, standard popover material, and native controls. Follow the system light/dark setting; there is no in-app theme switch.
+- The brand shows only in the mark, the lane rows, and the primary button. Settings uses plain system styling.
+- Respect Reduce Motion (no width or level animation), Reduce Transparency, and Increase Contrast.
+- **App icon:** [`docs/design/jyst-app-icon.svg`](design/jyst-app-icon.svg) is full-bleed source artwork. Export it through Apple's current icon template, which supplies the corner shape and margins.
 
 ## 11. MCP Server (Deferred to v0.2.0)
 
@@ -239,6 +299,8 @@ Verbatim copies, each with attribution header and `THIRD-PARTY-NOTICES.md` entry
 - [ ] Populate `THIRD-PARTY-NOTICES.md` with every direct SwiftPM dependency, every vendored file (upstream path + commit SHA), and the Parakeet model's license.
 - [ ] Verify `format_version: 1` frontmatter is emitted and round-trips through a parser that ignores unknown keys.
 - [ ] Verify exact UI copy for consent reminder, Copy consent notice (§10.2), and “Nothing recorded”.
+- [ ] Verify the menu bar item and every popover state against §10.4–§10.8 in light and dark mode, including a call longer than one hour and a lane warning.
+- [ ] Verify that quitting while recording or transcribing loses nothing and transcription resumes on next launch (§10.6).
 - [ ] Verify macOS 14.2 minimum build and run on real Apple Silicon hardware.
 - [ ] Verify end-to-end recording of a native Zoom call and a native Teams call.
 - [ ] GitHub Actions release workflow verified end-to-end: signed + notarized DMG + Homebrew cask update.
