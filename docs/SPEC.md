@@ -18,15 +18,15 @@
 | Transcription (ASR) | **Parakeet TDT 0.6B v3** (~630 MB) via FluidAudio (CoreML/ANE). Single engine in v0.1.0. Auto-detect language per recording with English fallback. Model weights are not bundled; they download when the user asks, during first run or later (§10.10). |
 | Diarization | **Sortformer** via FluidAudio (overlap-aware) on Lane B only. Lane A is always `You`. Lane B speakers are labeled `Speaker 1..N`. No known-speaker suggestions and no voice embeddings in v0.1.0. |
 | Summarization | **Deferred to v0.2.0.** v0.1.0 writes transcript-only Markdown notes. No LLM integration, no Keychain-stored provider keys. |
-| Raw audio retention | Auto-delete after **7 days** by default. Configurable: forever / 7 days / 30 days / delete immediately. Markdown notes are never deleted with audio. |
+| Raw audio retention | Auto-delete after **7 days** by default. Options: Right after transcribing / After 7 days / After 30 days / Never (defined in §9.5). Markdown notes are never deleted with audio. |
 | Recording start trigger | **Prompt to record** when a supported call is detected. Manual start is always available. Settings includes an off-by-default **Start recording automatically when a call is detected** toggle; when enabled, Jyst still shows a notification and the recording indicator. |
 | Empty / no-speech captures | If no speech is detected, delete the audio and show a brief **“Nothing recorded”** notice. No note is written. |
 | Tier-1 apps (v0.1.0) | **Native Zoom and native Microsoft Teams only.** Browser calls (Google Meet, browser Zoom/Teams) and other apps are **deferred to v0.2.0**. |
-| App UI surface | **Menu bar popover + Settings,** plus a one-time welcome window on first run (§10.10). No main library window in v0.1.0; notes are browsed in Finder/Obsidian. |
+| App UI surface | **Menu bar popover + Settings,** plus a one-time welcome window on first run (§10.10). No main library window in v0.1.0; notes are browsed in Finder/Obsidian. Settings covers: microphone, automatic recording, silence timeout, notes folder, audio retention, speech model (status and download), permissions, and the consent notice (§10.9). |
 | Visual design | Two-bar mark in the menu bar; the item **widens to show a red dot and elapsed time while recording**. Lane colors: apricot for `You`, aqua for `Others`. Full design in §10.4–§10.10. |
 | Code layout | SwiftPM package (`JystAudio`, `JystCore`) + thin Xcode app target (`JystApp`). `Packages/AudioTap/` is a path-local SwiftPM subpackage vendored from `pasrom/meeting-transcriber` (MIT). CLI (`jyst`) and MCP (`JystMCP`) targets return with v0.2.0. Unit tests run with `swift test`. |
 | Markdown format | Flat YAML frontmatter with `format_version: 1`, parser-tolerant of unknown keys, + timestamped speaker-labeled transcript. **Filename:** `<App> - YYYY-MM-DD HH-mm.md`. Summary-derived titles return with summarization in v0.2.0. |
-| Silence timeout | **60 seconds** default, configurable in Settings. |
+| Silence timeout | **60 seconds** default. Options in Settings: 30 seconds / 60 seconds / 2 minutes / 5 minutes. No free-form value. |
 | Consent UX | One-time first-run consent reminder card, persistent **Copy consent notice** button (exact copy in §10.2), clear recording indicator in the menu bar. |
 | Releases & distribution | **Homebrew cask + notarized DMG via GitHub Releases.** GitHub Actions builds, Developer ID signs the app, notarizes and staples the DMG, updates the Homebrew cask. Sparkle 2 auto-updates **deferred to v0.2.0**. |
 | Swift toolchain | `swift-tools-version: 6.2`, `swiftLanguageModes: [.v6]`, `.treatAllWarnings(as: .error)` per target, `platforms: [.macOS("14.2")]`. Strict concurrency complete, warnings-as-errors in both manifest and CI. |
@@ -154,7 +154,8 @@ The default note is generated from an editable template; users may customize sec
 v0.2.0 adds: `{TITLE}`, `{SUMMARY}`, `{ACTION_ITEMS}`, `{DECISIONS}`.
 
 ### 9.5 Audio Retention & Empty Captures
-- Default: auto-delete raw audio after 7 days. Settings options: keep forever / 7 days / 30 days / delete immediately.
+- **Delete recordings** options, used by these names everywhere: **Right after transcribing** (as soon as the note is saved), **After 7 days** (default), **After 30 days**, **Never**. Days count from the end of the recording.
+- Every option waits for transcription: audio that has no note yet is kept until it is transcribed or the user discards it (§10.6).
 - Deleting audio never deletes `.md` notes. Deleting a note is always a user-initiated filesystem action.
 - Captures with no recognized speech are discarded immediately (audio deleted, “Nothing recorded” notice, no note written), independent of the retention setting.
 
@@ -185,9 +186,9 @@ Reference: [`docs/design/states-light.png`](design/states-light.png), [`docs/des
 
 - **Icon:** the two-bar mark ([`docs/design/jyst-mark.svg`](design/jyst-mark.svg)), drawn as a template image so macOS adapts it to the menu bar. The mark itself is identical in every state and never animates.
 - **Not recording:** icon only. This includes idle, call detected, transcribing, and note saved.
-- **Recording:** the item widens to `[icon] [red dot] [elapsed time]`, e.g. `● 41:19`. The dot is system red and steady, not blinking.
+- **Recording:** the item widens to `[mark] [red dot] [elapsed time]`, e.g. `[mark] ● 41:19`. The mark always stays, to the left of the dot. The dot is system red and steady, not blinking.
 - **Elapsed time:** `MM:SS` under one hour (`04:07`), `H:MM:SS` from one hour (`1:02:03`). Use monospaced digits so the width changes only at the one-hour mark.
-- **Lane warning (§6.4):** an amber warning symbol appears between the icon and the dot. The dot and time stay visible, because recording continues on the healthy lane.
+- **Lane warning (§6.4):** an amber warning symbol appears between the mark and the dot. The dot and time stay visible, because recording continues on the healthy lane.
 - **Visible whenever capture is active,** with the popover open or closed. It cannot be turned off.
 - **VoiceOver:** the item reads its state, e.g. “Jyst, recording, 41 minutes”. Do not announce every second.
 
@@ -221,18 +222,14 @@ Reference: [`quit-light.png`](design/quit-light.png), [`quit-dark.png`](design/q
 | Button | What happens |
 | --- | --- |
 | **Transcribe and quit** (default, Return) | Stops recording, transcribes what was recorded, saves the note, then quits |
-| Quit without transcribing | Stops recording and quits. No note is written, now or later. The audio follows the retention setting |
+| Quit without transcribing | Discards the recording: stops, deletes its audio immediately whatever the retention setting, and quits. No note is written, now or later |
 | Keep recording (Esc) | Closes the dialog. Nothing changes |
 
-- **Dialog copy:** title “Quit while recording?”, text “Jyst has recorded 41 minutes of this Zoom call. If you quit without transcribing, no note will be saved and the audio will be deleted after 7 days.” Use the real duration and app; under one minute, say “less than a minute”.
-- **The warning must match the retention setting,** so the user knows what they lose. The second sentence ends:
-  - After 7 or 30 days: “…no note will be saved and the audio will be deleted after 7 days.” (or 30)
-  - Right after transcribing: “…no note will be saved and the audio will be deleted right away.”
-  - Never: “…no note will be saved. The audio stays on this Mac.”
+- **Dialog copy:** title “Quit while recording?”, text “Jyst has recorded 41 minutes of this Zoom call. If you quit without transcribing, no note will be saved and the audio will be deleted.” Use the real duration and app; under one minute, say “less than a minute”.
 - **After Transcribe and quit,** the popover shows the Transcribing state with “Jyst will quit when the note is saved.” A no-speech result (§6.3) quits after showing “Nothing recorded”. If the speech model is not downloaded yet, Jyst quits right away and transcribes the next time it opens.
 - **Quitting while transcribing, with no active recording,** needs no confirmation. The audio is kept and transcription resumes the next time Jyst opens.
 - **Log out, restart, shut down, or a crash** must not lose a recording. Jyst does not hold up the system with the dialog: it keeps the audio already on disk and transcribes it the next time it opens.
-- Audio waiting to be transcribed is never deleted by the retention setting, including *delete immediately*.
+- **Only the user can discard a recording that has no note yet.** Audio still waiting to be transcribed is never deleted by the retention setting, whichever option is chosen (§9.5). It survives a crash, log out, restart, shutdown, or quitting while transcribing. *Quit without transcribing* is the one explicit discard, and it applies only to the recording in progress, not to earlier ones still waiting.
 
 ### 10.7 Color
 Lane colors identify who is speaking and are used the same way everywhere: `You` is always apricot, `Others` is always aqua.
@@ -255,6 +252,7 @@ Lane colors identify who is speaking and are used the same way everywhere: `You`
 - Use the system font, standard popover material, and native controls. Follow the system light/dark setting; there is no in-app theme switch.
 - The brand shows only in the mark, the lane rows, and the primary button. Settings uses plain system styling.
 - Respect Reduce Motion (no width or level animation), Reduce Transparency, and Increase Contrast.
+- **Which artwork to use:** [`jyst-mark.svg`](design/jyst-mark.svg) is a black template, only for places where the system supplies the color, such as the menu bar. Anywhere the mark appears in color (welcome window, About, dialogs), use the app icon.
 - **App icon:** [`docs/design/jyst-app-icon.svg`](design/jyst-app-icon.svg) is full-bleed source artwork. Export it through Apple's current icon template, which supplies the corner shape and margins.
 
 ### 10.9 Settings Window
@@ -293,7 +291,7 @@ One small “Getting started” window, shown once after installation. A popover
 
 - **Four rows, any order:** Microphone, System Audio Recording, Speech model, Save notes in. Each says why it is needed and shows its status.
 - **Permission prompts appear only after the user clicks Allow** on that row, never on launch. If permission was denied, the row says “Not allowed” with the amber symbol and the button becomes **Open System Settings**.
-- **The speech model downloads only after the user clicks Download** (~630 MB, size always shown). Show real progress in MB, and resume after an interruption or relaunch. On failure, show “Download paused. Check your internet connection.” + **Try again**. v0.1.0 offers one model; the row leaves room for a choice of models later.
+- **The speech model downloads only after the user clicks Download** (size always shown). Show real progress in MB, and resume after an interruption or relaunch. On failure, show “Download paused. Check your internet connection.” + **Try again**. The size in the interface is the real download size, rounded to the nearest 10 MB; “630 MB” in the copy and pictures is an example, and `~630 MB` elsewhere in these docs is the approximate figure. v0.1.0 offers one model; the row leaves room for a choice of models later.
 - **Save notes in** is already set to `~/Documents/Jyst`, with **Choose…** to change it.
 - **Consent reminder card,** exact text: “Please ensure you have permission from all participants before recording”.
 - **Done** is available once both permissions are allowed. The model and folder are optional. If macOS does not report the system audio result, show “Not checked yet” (§10.9) and allow **Done** rather than leaving the user stuck.
@@ -315,7 +313,7 @@ v0.2.0 ships a local read-only MCP stdio server (`jyst mcp`) exposing `list_meet
 
 ## 13. Release, Signing & Distribution
 - **CI/release pipeline:** GitHub Actions builds the app, Developer ID signs it, notarizes and staples the app/DMG, publishes the DMG via GitHub Releases, and updates the Homebrew cask in `jyst-dev/tap`.
-- **Release size check:** after the release build is signed, and before anything is published, the pipeline measures `Jyst.app` and the DMG and prints both sizes. The release fails if either is over 25 MB (25,000,000 bytes; for the app, the sum of its file sizes). The local fallback runs the same check. Raising the limit is a spec change, not a CI tweak.
+- **Release size check:** after the release build is signed, and before anything is published, the pipeline measures `Jyst.app` and the DMG and prints both sizes. The release fails if either is over 25 MB (25,000,000 bytes). App size is the logical size of its files, measured with `find Jyst.app -type f -print0 | xargs -0 stat -f %z | awk '{s+=$1} END {print s}'`; DMG size is `stat -f %z`. Do not use `du`, which reports disk usage and can differ a lot. The release workflow should keep this in one script that CI and local releases both call. The local fallback runs the same check. Raising the limit is a spec change, not a CI tweak.
 - **Secrets:** Developer ID certificate, notarization credentials, and tap repo token live only in GitHub Actions secrets — never in the repo.
 - **Local fallback:** release may be run locally with the same sign → notarize → staple → publish steps if CI is unavailable.
 - **Auto-updates:** Sparkle 2 with a signed EdDSA appcast lands in v0.2.0. v0.1.0 relies on `brew upgrade` or manual DMG replacement.

@@ -66,7 +66,7 @@ brew install --cask jyst-dev/tap/jyst
 
 ## Privacy & Legal Notice
 
-* **100% Local Audio:** Your raw audio never leaves your Mac. Recordings are spooled to disk locally and deleted after 7 days by default (configurable: keep forever, 7/30 days, or delete immediately)—your Markdown notes are always kept.
+* **100% Local Audio:** Your raw audio never leaves your Mac. Recordings are spooled to disk locally and deleted after 7 days by default (configurable: right after transcribing, after 7 or 30 days, or never)—your Markdown notes are always kept.
 * **No Silent Cloud Uploads:** Outbound network requests happen only when downloading open-source model weights or when you explicitly configure and confirm a cloud LLM provider for text summarization. Only transcript text is sent, never audio.
 * **Consent & Defaults:** Jyst shows a consent reminder during first-run onboarding, keeps a one-click **Copy consent notice** button in the menu, and displays a clear indicator while recording. Cloud summarization shows a one-time per-provider confirmation before sending any transcript text. Depending on your jurisdiction (such as two-party/all-party consent states or GDPR regions), recording a conversation without the consent of all participants may be restricted or illegal. **You are responsible for complying with applicable local laws and informing participants when required.**
 
