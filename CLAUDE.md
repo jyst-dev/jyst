@@ -1,0 +1,97 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Repository State
+
+**Pre-implementation.** As of this writing the repo contains only product and architecture documentation — there is no Swift code, no `Package.swift`, and no Xcode project. The SwiftPM layout described below is planned, not present.
+
+Before proposing or writing implementation work, read:
+
+1. `docs/SPEC.md` — the source of truth for locked v0.1.0 product and architecture decisions.
+2. `AGENTS.md` — agent-facing guardrails and condensed decision summary.
+3. `.local/research/competitors.md` and `.local/ideas-backlog.md` — private reference patterns and product notes (git-ignored).
+
+When `docs/SPEC.md` and `AGENTS.md` conflict, `docs/SPEC.md` wins. If either conflicts with a user instruction in the current session, surface the conflict — do not silently diverge from the spec.
+
+Features marked **Deferred to v0.2.0** in `docs/SPEC.md` are intentionally out of v0.1.0 scope. The product vision retains them; they do not come back to v0.1.0 without explicit user approval.
+
+## Planned Toolchain Commands
+
+Not yet usable (no package manifest exists). Once `Package.swift` lands these are the intended entry points:
+
+```bash
+swift build                     # build the SwiftPM package
+swift test                      # run unit tests for JystAudio / JystCore
+swift test --filter <SuiteName> # run a single test suite / case
+```
+
+The macOS menu bar app (`JystApp`, bundle id `dev.jyst.Jyst`) builds through a thin Xcode target that depends on the SwiftPM package; `swift build` alone will not produce the `.app`.
+
+**Requirements** (for anyone actually building): Apple Silicon Mac, macOS 14.2+, Xcode 16+. The macOS 14.2 minimum is load-bearing — Core Audio Taps (`CATapDescription`, `AudioHardwareCreateProcessTap`) are unavailable on earlier versions.
+
+## Architecture — Big Picture
+
+Jyst is a local-first macOS menu bar app that captures meeting audio via Core Audio Taps, transcribes on-device, and writes Markdown notes. The architectural shape worth internalizing:
+
+- **One use case, done well.** v0.1.0 records a native Zoom or Teams call and produces a clean, speaker-labeled Markdown transcript. Nothing else. Scope creep is the single biggest risk — both reference repos (`pasrom/meeting-transcriber`, `r3dbars/transcripted`) grew to 200k+ LOC chasing feature parity. Resist.
+- **Two audio lanes, never pre-mixed.** Lane A (microphone, labeled `You`) via `AVAudioEngine`. Lane B (system/app audio, labeled `Others`) via a Core Audio Tap targeting the detected call process. Both 16 kHz mono; transcribed independently. Mixing before ASR causes hallucination on overlapping speech. Diarization (Sortformer via FluidAudio) runs on Lane B only — Lane A is always `You`. Speakers are labeled `Speaker 1..N`; no auto-suggestions in v0.1.0.
+- **Spool to disk, not RAM.** Raw PCM is streamed to files with `0600` permissions in `~/Library/Application Support/dev.jyst.Jyst/audio/`. Holding a session in memory is a ~460 MB/hour hazard and is disallowed.
+- **No Screen Recording permission. No Accessibility permission.** Call detection uses macOS power assertions (`IOPMCopyAssertionsByProcess`) for native Zoom and Teams. Only Microphone + System Audio Recording permissions are requested.
+- **Dual auto-stop.** A session ends when the call process/assertion ends OR after a configurable silence timeout (60 s default). Silence is measured per-channel so a broken-but-granted TCC permission on one lane does not mask an active call.
+
+### Planned module boundaries (`Sources/`)
+
+```
+JystAudio   Core Audio Taps (via Packages/AudioTap), AVAudioEngine mic, call detection, silence detector, TCC health, AirPods HFP default
+JystCore    Recording orchestration, storage, Markdown templates
+JystApp     SwiftUI menu bar app (thin Xcode target that depends on the SwiftPM package)
+```
+
+```
+Packages/
+  AudioTap/   Vendored from pasrom/meeting-transcriber (MIT) — path-local SwiftPM subpackage
+```
+
+CLI (`jyst`) and MCP server (`JystMCP`) return with v0.2.0.
+
+Keep `JystAudio` free of UI and summarization concerns. It's the module most likely to need isolated hardware-level testing.
+
+## Hard Constraints (don't violate without explicit user sign-off)
+
+- **No virtual audio drivers, no Screen Recording permission, no Accessibility permission.** Core Audio Taps only.
+- **Never pre-mix Lane A and Lane B before ASR.**
+- **No bundled LLM runtime.** ~20 MB app-size target depends on this; model weights download on first run.
+- **No HuggingFace token requirement** for any model.
+- **Raw audio never leaves the Mac.** v0.1.0 has no outbound network beyond the Parakeet model download.
+- **UI tone:** calm, tactile, non-aggressive. Avoid *Kill, Cut, Stop-clutter, Overhear* in copy.
+- **Exact UI copy is locked** for the Copy consent notice (`docs/SPEC.md` §10.2) and the "Nothing recorded" empty-state notice. Do not paraphrase.
+
+## Swift Toolchain Pinning
+
+Match `docs/SPEC.md` §2:
+- `swift-tools-version: 6.2`
+- `swiftLanguageModes: [.v6]`
+- `.treatAllWarnings(as: .error)` per target
+- `platforms: [.macOS("14.2")]`
+- Strict concurrency complete
+
+CI runs `swift build` → `swift test` → `swift-format lint --strict` → `periphery scan` → a concurrency-check job that fails on any new strict-concurrency diagnostic (pattern adapted from `rokib16x/listnr`).
+
+## Copy Policy for Reference Repos
+
+Three MIT-licensed repos inform the architecture: `pasrom/meeting-transcriber` (© 2025 pasrom), `r3dbars/transcripted` (© 2026 r3dbars), `rokib16x/listnr` (© 2026 Rokibul Hasan). Full policy in `docs/SPEC.md` §14.
+
+- **Lightweight self-contained utilities** (< ~500 LOC, no Jyst-specific coupling, Swift 6-ready, nothing to strip) may be copied verbatim with a per-file attribution header (`// Vendored from <org>/<repo>@<short-sha> (MIT, © <year> <holder>).` or `// Adapted from ...` if modified) and a `THIRD-PARTY-NOTICES.md` entry including the upstream commit SHA.
+- **Feature-adjacent or opinionated modules** are inspiration only — adapt the approach but write our own implementation, credited in README Acknowledgments.
+
+Before adopting any Swift package dependency or downloaded model, verify its license directly from the upstream `LICENSE` file and add it to `THIRD-PARTY-NOTICES.md` in the same PR.
+
+## Contributing Policy (affects how you draft PRs)
+
+`CONTRIBUTING.md` has two agent-relevant rules:
+
+- **Disclose AI assistance** in any PR description you draft, and confirm the audio/UI flow was manually tested on Apple Silicon. Do not claim hardware testing you did not perform.
+- **Open an Issue before writing code** for new features or architectural changes — the repo rejects drive-by PRs.
+
+Contributions are accepted under a CLA that grants `jyst-dev` relicensing rights (MIT → GPLv3 or commercial). Flag this to the user if they ask you to add a contribution from an external author. Vendored MIT code from the reference repos is *not* bound by our CLA — upstream contributors never signed it; their code stays MIT.
