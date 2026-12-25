@@ -171,6 +171,7 @@ v0.2.0 adds: `{TITLE}`, `{SUMMARY}`, `{ACTION_ITEMS}`, `{DECISIONS}`.
   - Notes directory (default `~/Documents/Jyst/`)
   - Speech model (status and download)
   - Permissions / diagnostics panel
+  - **Copy consent notice** button (§10.2)
 - **Onboarding:** zero-config first run with a subtle consent reminder (*“Please ensure you have permission from all participants before recording”*), permission requests, an optional speech model download, and the notes folder. Design in §10.10.
 
 ### 10.2 Copy Consent Notice (exact string)
@@ -187,7 +188,7 @@ Reference: [`docs/design/states-light.png`](design/states-light.png), [`docs/des
 - **Icon:** the two-bar mark ([`docs/design/jyst-mark.svg`](design/jyst-mark.svg)), drawn as a template image so macOS adapts it to the menu bar. The mark itself is identical in every state and never animates.
 - **Not recording:** icon only. This includes idle, call detected, transcribing, and note saved.
 - **Recording:** the item widens to `[mark] [red dot] [elapsed time]`, e.g. `[mark] ● 41:19`. The mark always stays, to the left of the dot. The dot is system red and steady, not blinking.
-- **Elapsed time:** `MM:SS` under one hour, with minutes always two digits (`00:00`, `04:07`), then `H:MM:SS` from one hour (`1:02:03`). With monospaced digits, the width changes only at one hour and again at ten hours.
+- **Elapsed time:** `MM:SS` under one hour, with minutes always two digits (`00:00`, `04:07`), `H:MM:SS` from one hour (`1:02:03`), and `HH:MM:SS` from ten hours. With monospaced digits, the width changes only at one hour and again at ten hours.
 - **Lane warning (§6.4):** an amber warning symbol appears between the mark and the dot. The dot and time stay visible, because recording continues on the healthy lane.
 - **Visible whenever capture is active,** with the popover open or closed. It cannot be turned off.
 - **VoiceOver:** the item reads its state, e.g. “Jyst, recording, 41 minutes”. Do not announce every second.
@@ -202,14 +203,15 @@ Sentence case for all labels. Except for the two strings locked in §10.2 and §
 | Recording | Recording Zoom / Recording Teams + elapsed time | One row per lane: name, source, live level | **Stop** |
 | Transcribing | Transcribing | Progress, “Both lanes are being transcribed on this Mac.” | None |
 | Note saved | Note saved | Filename and folder | **Open note**, Show in Finder |
-| No speech | Nothing recorded | None | None |
+| No speech | Nothing recorded | None. The title is exact text (§10.3) | None |
 | Speech model needed | Waiting for the speech model | “Your recording is saved. Download the speech model (`<size>`) to turn it into a note.” `<size>` is the real download size, e.g. 630 MB (§10.10). Shows progress while downloading | **Download**, Not now |
 | Setup unfinished | Finish setting up | What is still missing, in words | **Continue setup** (opens §10.10) |
 
 - **Always at the bottom:** Copy consent notice, Settings… (⌘,), Quit Jyst (⌘Q).
 - **Lane rows:** `You` shows the microphone actually in use (e.g. “Built-in microphone”). With AirPods or other Bluetooth headphones as the output, that is the built-in microphone even if another one is chosen in Settings (§6.5). `Others` shows the call app (e.g. “Zoom audio”).
-- **Lane warning:** the affected row replaces its level with the amber symbol and says what is wrong in words. Denied and broken/desynced permissions get different text and link to diagnostics (§6.4).
-- **Not now** dismisses the prompt for that call only.
+- **Lane warning:** the affected row replaces its level with the amber symbol and says what is wrong in words. Denied and broken/desynced permissions get different text and link to diagnostics (§6.4). Denied can appear here when a permission is removed during a recording, or when a system audio denial is only discovered once recording starts (“Not checked yet”, §10.9).
+- **Not now on a detected call** dismisses the prompt for that call only.
+- **Not now on the speech model** returns the popover to Ready to record and keeps the audio. The Speech model needed state comes back the next time Jyst opens or another recording finishes. Until then, the model can be downloaded in Settings.
 - **A new recording always takes priority** in the popover. Transcription of an earlier call continues in the background.
 - **Popover position stays fixed** while it is open, even when the menu bar item changes width, so buttons do not move under the pointer.
 
@@ -221,15 +223,16 @@ Reference: [`docs/design/quit-light.png`](design/quit-light.png), [`docs/design/
 
 | Button | What happens |
 | --- | --- |
-| **Transcribe and quit** (default, Return) | Stops recording, transcribes what was recorded, saves the note, then quits |
+| **Transcribe and quit** (default, Return) | Stops recording, transcribes what was recorded, saves the note, then quits. Without the speech model, keeps the audio and quits right away |
 | Quit without transcribing | Discards the recording: stops, deletes its audio immediately whatever the retention setting, and quits. No note is written, now or later |
 | Keep recording (Esc) | Closes the dialog. Nothing changes |
 
-- **Dialog copy:** title “Quit while recording?”, text “Jyst has recorded 41 minutes of this Zoom call. If you quit without transcribing, no note will be saved and the audio will be deleted.” Use the real duration and app; under one minute, say “less than a minute”.
-- **After Transcribe and quit,** the popover shows the Transcribing state with “Jyst will quit when the note is saved.” A no-speech result (§6.3) quits after showing “Nothing recorded”. If the speech model is not downloaded yet, Jyst quits right away and transcribes the next time it opens.
+- **Dialog copy:** title “Quit while recording?”, text “Jyst has recorded 41 minutes of this Zoom call. If you quit without transcribing, no note will be saved and the audio will be deleted.” Use the real duration and app; under one minute, say “less than a minute”. The wording may be refined, but it must always say that the audio will be deleted.
+- **If the speech model is not downloaded,** the dialog adds: “The speech model is not downloaded yet, so your note will be created after you download it.”
+- **After Transcribe and quit,** the popover shows the Transcribing state with “Jyst will quit when the note is saved.” A no-speech result (§6.3) quits after showing “Nothing recorded”. If the speech model is not downloaded yet, Jyst quits right away. The next time it opens, it shows the Speech model needed state (§10.5) and transcribes once the model is downloaded.
 - **Quitting while transcribing, with no active recording,** needs no confirmation. The audio is kept and transcription resumes the next time Jyst opens.
 - **Log out, restart, shut down, or a crash** must not lose a recording. Jyst does not hold up the system with the dialog: it keeps the audio already on disk and transcribes it the next time it opens.
-- **Only the user can discard a recording that has no note yet.** Audio still waiting to be transcribed is never deleted by the retention setting, whichever option is chosen (§9.5). It survives a crash, log out, restart, shutdown, or quitting while transcribing. *Quit without transcribing* is the one explicit discard, and it applies only to the recording in progress, not to earlier ones still waiting.
+- **Only the user can discard a recording that has not been transcribed yet.** Until then, its audio is never deleted automatically, whichever retention option is chosen (§9.5). It survives a crash, log out, restart, shutdown, or quitting while transcribing. *Quit without transcribing* is the one explicit discard, and it applies only to the recording in progress, not to earlier ones still waiting. Once transcription has run, a recording with no recognized speech is deleted automatically (§6.3, §9.5).
 
 ### 10.7 Color
 Lane colors identify who is speaking and are used the same way everywhere: `You` is always apricot, `Others` is always aqua.
@@ -314,7 +317,7 @@ v0.2.0 ships a local read-only MCP stdio server (`jyst mcp`) exposing `list_meet
 
 ## 13. Release, Signing & Distribution
 - **CI/release pipeline:** GitHub Actions builds the app, Developer ID signs it, notarizes and staples the app/DMG, publishes the DMG via GitHub Releases, and updates the Homebrew cask in `jyst-dev/tap`.
-- **Release size check:** after the release build is signed, and before anything is published, the pipeline measures `Jyst.app` and the DMG and prints both sizes. The release fails if either is over 25 MB (25,000,000 bytes). App size is the logical size of its files, measured with `find Jyst.app -type f -print0 | xargs -0 stat -f %z | awk '{s+=$1} END {print s}'`; DMG size is `stat -f %z`. Do not use `du`, which reports disk usage and can differ a lot. The release workflow should keep this in one script that CI and local releases both call. The local fallback runs the same check. Raising the limit is a spec change, not a CI tweak.
+- **Release size check:** after the release build is signed, and before anything is published, the pipeline measures `Jyst.app` and the DMG and prints both sizes. The release fails if either is over 25 MB (25,000,000 bytes). App size is the logical size of its files, measured with `find Jyst.app -type f -print0 | xargs -0 stat -f %z | awk '{s+=$1} END {print s}'`; DMG size is `stat -f %z`. Symbolic links are deliberately not counted: they add only a few bytes, and the files they point to inside the app are already counted. Do not use `du`, which reports disk usage and can differ a lot. The release workflow should keep this in one script that CI and local releases both call. The local fallback runs the same check. Raising the limit is a spec change, not a CI tweak.
 - **Secrets:** Developer ID certificate, notarization credentials, and tap repo token live only in GitHub Actions secrets — never in the repo.
 - **Local fallback:** release may be run locally with the same sign → notarize → staple → publish steps if CI is unavailable.
 - **Auto-updates:** Sparkle 2 with a signed EdDSA appcast lands in v0.2.0. v0.1.0 relies on `brew upgrade` or manual DMG replacement.
