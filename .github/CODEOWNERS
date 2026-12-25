@@ -1,0 +1,7 @@
+# CODEOWNERS for jyst-dev/jyst
+# Documentation: https://docs.github.com/articles/about-code-owners
+#
+# Default: the maintainer is auto-requested on every pull request.
+# Add additional patterns above the catch-all to narrow ownership.
+
+* @atokayev
