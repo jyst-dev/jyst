@@ -86,18 +86,22 @@ Match `docs/SPEC.md` §2:
 - `platforms: [.macOS("14.2")]`
 - Strict concurrency complete
 
-CI runs `swift build` → `swift test` → `swift format lint --strict` → `periphery scan` → a concurrency-check job that fails on any new strict-concurrency diagnostic (pattern adapted from `rokib16x/listnr`). Security scans (CodeQL) **do not run in CI** — they run locally before a PR is opened; see below.
+### Local pre-PR checks (there is no GitHub Actions gate)
 
-### Local security scan (before opening a PR)
-
-Jyst does not run CodeQL in GitHub Actions: GitHub-hosted macOS arm64 runners regularly fail to acquire a runner within the queue window, blocking PRs on an infrastructure problem rather than a code problem. Instead, the scan runs locally — install once with `brew install --cask codeql && codeql pack download codeql/swift-queries`, then before opening a PR:
+Jyst does not run CI in GitHub Actions. GitHub-hosted macOS arm64 runners regularly fail to acquire a runner within the queue window — build, test, lint, and CodeQL all coin-flipped on any given day, with no code defect involved. The merge gate is instead a single local script, `scripts/precheck.sh`, that must pass before a PR is opened and again on each revision that touches Swift code:
 
 ```bash
-codeql database create .codeql-db --language=swift --source-root=. --command="swift build" --overwrite
-codeql database analyze .codeql-db codeql/swift-queries --format=sarif-latest --output=.codeql.sarif --sarif-category=swift
+./scripts/precheck.sh     # swift build → swift test → swift format lint --strict → CodeQL
 ```
 
-The scan must report zero findings before merge. `.codeql-db/` and `.codeql.sarif` are git-ignored.
+First-time setup (once per machine):
+
+```bash
+brew install --cask codeql
+codeql pack download codeql/swift-queries
+```
+
+`.codeql-db/` and `.codeql.sarif` are git-ignored. `periphery scan` and the strict-concurrency check join the script in their own PRs. When Jyst picks up an external contributor, revisit this (either self-host a Mac mini runner or pay for `macos-14-xlarge`).
 
 ## Copy Policy for Reference Repos
 
