@@ -19,10 +19,22 @@ Features marked **Deferred to v0.2.0** in `docs/SPEC.md` are intentionally out o
 ## Toolchain Commands
 
 ```bash
-swift build                     # build the SwiftPM package
-swift test                      # run unit tests for JystAudio / JystCore
-swift test --filter <TestName>  # run a single test by its @Test function name
+swift build                             # build the SwiftPM package
+swift test                              # run unit tests for JystAudio / JystCore
+swift test --filter <TestName>          # run a single test by its @Test function name
+
+# Formatting — config lives in .swift-format (4-space, 100-char line length)
+swift format lint --strict -r Sources Tests Package.swift   # CI gate
+swift format format -i -r Sources Tests Package.swift       # rewrite in place
 ```
+
+**Pre-commit hook (opt-in).** `.githooks/pre-commit` runs `swift format lint --strict` on staged Swift files. It is **not** installed automatically; enable it once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The hook is lint-only — it never rewrites files. CI is the authoritative gate; the hook is a convenience for catching failures locally.
 
 The macOS menu bar app (`JystApp`, bundle id `dev.jyst.Jyst`) builds through a thin Xcode target that depends on the SwiftPM package; `swift build` alone will not produce the `.app`.
 
@@ -74,7 +86,7 @@ Match `docs/SPEC.md` §2:
 - `platforms: [.macOS("14.2")]`
 - Strict concurrency complete
 
-CI runs `swift build` → `swift test` → `swift-format lint --strict` → `periphery scan` → a concurrency-check job that fails on any new strict-concurrency diagnostic (pattern adapted from `rokib16x/listnr`).
+CI runs `swift build` → `swift test` → `swift format lint --strict` → `periphery scan` → a concurrency-check job that fails on any new strict-concurrency diagnostic (pattern adapted from `rokib16x/listnr`).
 
 ## Copy Policy for Reference Repos
 

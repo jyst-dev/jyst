@@ -17,13 +17,13 @@
 import PackageDescription
 
 let swiftSettings: [SwiftSetting] = [
-    .treatAllWarnings(as: .error),
+    .treatAllWarnings(as: .error)
 ]
 
 let package = Package(
     name: "Jyst",
     platforms: [
-        .macOS("14.2"),
+        .macOS("14.2")
     ],
     products: [
         .library(name: "JystAudio", targets: ["JystAudio"]),
