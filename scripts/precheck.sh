@@ -2,11 +2,15 @@
 # scripts/precheck.sh — local pre-PR gate for Jyst.
 #
 # Runs, in order:
-#   1. swift build
-#   2. swift test
-#   3. swift format lint --strict
-#   4. CodeQL (swift database create + analyze with codeql/swift-queries)
-#   5. Periphery (dead-code detection; reuses CodeQL's index-store build)
+#   1. Toolchain pin check (SPEC §2): tools-version, platforms,
+#      swiftLanguageModes, warnings-as-errors — Swift 6 mode is what
+#      makes strict concurrency complete, so a pin drift silently
+#      weakens that guarantee.
+#   2. swift build
+#   3. swift test
+#   4. swift format lint --strict
+#   5. CodeQL (swift database create + analyze with codeql/swift-queries)
+#   6. Periphery (dead-code detection)
 #
 # Exits non-zero on the first failure. Intended to be run before `gh pr create`
 # and again on each revision that touches Swift code. GitHub Actions is NOT
@@ -59,6 +63,63 @@ INDEX_STORE_BUILD_CMD="swift build --build-system native --enable-index-store"
 INDEX_STORE_PATH=".build/arm64-apple-macosx/debug/index/store"
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
+
+bold "==> toolchain pin check (SPEC §2)"
+# Guards against silent Package.swift downgrades. Swift 6 language mode is
+# what makes strict concurrency complete; dropping the mode, loosening the
+# platform floor, adding extra platforms, or stripping warnings-as-errors
+# would weaken the build without breaking it. `swift package dump-package`
+# exposes the parsed manifest as JSON — authoritative, immune to the fact
+# that Package.swift's header comment echoes these settings verbatim.
+python3 - <<'PY'
+import json, subprocess, sys
+
+try:
+    raw = subprocess.check_output(
+        ["swift", "package", "dump-package"], stderr=subprocess.PIPE
+    )
+except subprocess.CalledProcessError as exc:
+    sys.stderr.write("precheck: swift package dump-package failed:\n")
+    sys.stderr.write(exc.stderr.decode("utf-8", "replace"))
+    sys.exit(1)
+
+pkg = json.loads(raw)
+errors = []
+
+tools_version = (pkg.get("toolsVersion") or {}).get("_version")
+if tools_version != "6.2.0":
+    errors.append(f"toolsVersion must be 6.2.0 (got {tools_version!r})")
+
+platforms = pkg.get("platforms") or []
+expected_platforms = [{"platformName": "macos", "version": "14.2", "options": []}]
+if platforms != expected_platforms:
+    errors.append(
+        f"platforms must be exactly [.macOS(\"14.2\")] (got {platforms!r})"
+    )
+
+langs = pkg.get("swiftLanguageVersions") or []
+if langs != ["6"]:
+    errors.append(f"swiftLanguageModes must be exactly [.v6] (got {langs!r})")
+
+for target in pkg.get("targets") or []:
+    name = target.get("name", "<unnamed>")
+    settings = target.get("settings") or []
+    has_warnings_as_error = any(
+        (s.get("kind") or {}).get("treatAllWarnings", {}).get("_0") == "error"
+        and s.get("tool") == "swift"
+        for s in settings
+    )
+    if not has_warnings_as_error:
+        errors.append(
+            f"target {name!r} must apply .treatAllWarnings(as: .error) in swiftSettings"
+        )
+
+if errors:
+    print("precheck: Package.swift drifted from SPEC §2 toolchain pins:", file=sys.stderr)
+    for err in errors:
+        print(f"  - {err}", file=sys.stderr)
+    sys.exit(1)
+PY
 
 bold "==> swift build"
 swift build
@@ -148,4 +209,4 @@ if [[ "$finding_count" -gt 0 ]]; then
 fi
 
 echo
-bold "precheck: all green (build, test, lint, codeql, periphery)"
+bold "precheck: all green (toolchain pins, build, test, lint, codeql, periphery)"
