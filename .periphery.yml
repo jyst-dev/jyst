@@ -21,3 +21,23 @@ retain_public: true
 skip_build: true
 index_store_path:
     - .build/arm64-apple-macosx/debug/index/store
+
+# Vendored subpackages are external code; we do not re-litigate their
+# internal dead-code decisions. SPEC §14.2 pins the exact upstream
+# commit — divergence from upstream is a vendoring decision, not a
+# precheck finding. See CLAUDE.md "Local pre-PR checks".
+#
+# Suppressed two ways for defense in depth: `exclude_targets` is anchored
+# by target name (stable across Periphery versions and path canonicaliz-
+# ation changes), and `index_exclude` is anchored by repo-relative path
+# (catches future targets added inside Packages/ that we forget to list).
+exclude_targets:
+    - AudioTapLib
+    - AudioTapLibTests
+    - CExceptionCatcher
+    - CMicInput
+index_exclude:
+    - "Packages/**/*.swift"
+    - "Packages/**/*.c"
+    - "Packages/**/*.h"
+    - "Packages/**/*.mm"

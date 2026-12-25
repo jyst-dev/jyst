@@ -5,8 +5,10 @@
 // SwiftPM manifest for the JystAudio and JystCore libraries. The macOS
 // menu bar app (JystApp, bundle id dev.jyst.Jyst) is a thin Xcode target
 // that depends on this package and is intentionally not declared here.
-// The Packages/AudioTap/ path-local subpackage (SPEC §5) will be added
-// when the directory is vendored from pasrom/meeting-transcriber.
+//
+// Packages/AudioTap/ is a path-local SwiftPM subpackage vendored from
+// pasrom/meeting-transcriber (SPEC §5, §14.2). See
+// THIRD-PARTY-NOTICES.md for the pinned commit and license.
 //
 // Toolchain pins (docs/SPEC.md §2 "Swift toolchain"):
 //   - swift-tools-version: 6.2
@@ -29,9 +31,15 @@ let package = Package(
         .library(name: "JystAudio", targets: ["JystAudio"]),
         .library(name: "JystCore", targets: ["JystCore"]),
     ],
+    dependencies: [
+        .package(name: "AudioTapLib", path: "Packages/AudioTap")
+    ],
     targets: [
         .target(
             name: "JystAudio",
+            dependencies: [
+                .product(name: "AudioTapLib", package: "AudioTapLib")
+            ],
             swiftSettings: swiftSettings
         ),
         .target(
