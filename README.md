@@ -35,7 +35,7 @@ brew install --cask jyst-dev/tap/jyst
 ### Requirements
 * Mac with Apple Silicon (M1 or newer)
 * macOS 14.2 (Sonoma) or later
-* Network access on first run to download speech-model weights
+* Network access once, to download the speech model (~630 MB)
 
 ---
 

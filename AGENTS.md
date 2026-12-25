@@ -17,7 +17,7 @@
 5. **Friendly and positive tone.** All UI copy is calm, tactile, and non-aggressive. Avoid words like *Kill, Cut, Stop-clutter, Overhear*.
 
 ## Locked v0.1.0 Decisions
-- **Transcription:** Parakeet TDT 0.6B v3 (~630 MB) via FluidAudio (CoreML/ANE). Single engine. Auto-detect language with English fallback. Model downloaded on first run. WhisperKit deferred to v0.2.0.
+- **Transcription:** Parakeet TDT 0.6B v3 (~630 MB) via FluidAudio (CoreML/ANE). Single engine. Auto-detect language with English fallback. Model is not bundled and downloads only when the user asks, during first run or later; recordings wait for it. WhisperKit deferred to v0.2.0.
 - **Diarization:** Sortformer via FluidAudio (overlap-aware) on Lane B only. Lane A is always `You`. Lane B labels `Speaker 1..N`. No known-speaker suggestions, no voice embeddings in v0.1.0.
 - **Summarization:** Deferred to v0.2.0. v0.1.0 writes transcript-only Markdown notes. No LLM integration, no Keychain-stored provider keys, no cloud summarization UX.
 - **Recording start:** Prompt on supported call detection. Manual start always available. Off-by-default global *Start recording automatically when a call is detected* toggle; still shows notification + indicator when enabled.
@@ -46,7 +46,7 @@
 - Subtle consent reminder during first-run onboarding: *“Please ensure you have permission from all participants before recording.”*
 - Persistent **Copy consent notice** button (no OAuth, no chat integrations) copies exactly:
   > Hi — I'm recording this meeting with Jyst (jyst.dev) so we can share accurate notes. The audio stays on my Mac. Please let me know if you'd prefer I don't record.
-- v0.1.0 outbound network: only the Parakeet model download on first run. Nothing else.
+- v0.1.0 outbound network: only the Parakeet model download, started by the user. Nothing else.
 - Raw audio never leaves the Mac.
 
 ## Copy Policy for Reference Repos

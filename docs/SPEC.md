@@ -15,7 +15,7 @@
 | Area | Decision |
 | --- | --- |
 | **One use case** | Click record on a native Zoom or Teams call → get a clean, speaker-labeled Markdown transcript saved locally. Nothing else. |
-| Transcription (ASR) | **Parakeet TDT 0.6B v3** (~630 MB) via FluidAudio (CoreML/ANE). Single engine in v0.1.0. Auto-detect language per recording with English fallback. Model weights downloaded on first run. |
+| Transcription (ASR) | **Parakeet TDT 0.6B v3** (~630 MB) via FluidAudio (CoreML/ANE). Single engine in v0.1.0. Auto-detect language per recording with English fallback. Model weights are not bundled; they download when the user asks, during first run or later (§10.10). |
 | Diarization | **Sortformer** via FluidAudio (overlap-aware) on Lane B only. Lane A is always `You`. Lane B speakers are labeled `Speaker 1..N`. No known-speaker suggestions and no voice embeddings in v0.1.0. |
 | Summarization | **Deferred to v0.2.0.** v0.1.0 writes transcript-only Markdown notes. No LLM integration, no Keychain-stored provider keys. |
 | Raw audio retention | Auto-delete after **7 days** by default. Configurable: forever / 7 days / 30 days / delete immediately. Markdown notes are never deleted with audio. |
@@ -95,7 +95,7 @@ CLI (`jyst`) and MCP (`JystMCP`) modules return with v0.2.0 when MCP lands.
 ## 7. Transcription & Diarization
 - **ASR:** Parakeet TDT 0.6B v3 via FluidAudio (CoreML/ANE), ~630 MB download, fast on Apple Silicon. Single engine in v0.1.0.
 - **Language:** auto-detect per recording with English fallback when detection is uncertain.
-- **Model delivery:** downloaded on first run into `~/Library/Application Support/dev.jyst.Jyst/models/`. The network is used only for the model download in v0.1.0.
+- **Model delivery:** downloaded when the user asks, during first run or later, into `~/Library/Application Support/dev.jyst.Jyst/models/`. Recording works without it; recordings wait and are transcribed once it is ready. The network is used only for the model download in v0.1.0.
 - **Diarization:** Sortformer via FluidAudio (overlap-aware) on Lane B only. Lane A is always `You`.
 - **Speaker labels:** `Speaker 1..N` with no auto-suggestions. Users may rename a speaker by editing the Markdown file directly (the YAML frontmatter and transcript labels stay in sync by convention, not enforcement).
 - **Deferred to v0.2.0:** WhisperKit multilingual alternative, voice embeddings and known-speaker suggestions, vocabulary glossary (`vocabulary.json`), post-pass spelling normalization.
@@ -167,8 +167,9 @@ v0.2.0 adds: `{TITLE}`, `{SUMMARY}`, `{ACTION_ITEMS}`, `{DECISIONS}`.
   - Silence timeout (default 60 s)
   - Audio retention (default 7 days)
   - Notes directory (default `~/Documents/Jyst/`)
+  - Speech model (status and download)
   - Permissions / diagnostics panel
-- **Onboarding:** zero-config first run with a subtle consent reminder (*“Please ensure you have permission from all participants before recording”*), permission requests, and model download progress. Design in §10.10.
+- **Onboarding:** zero-config first run with a subtle consent reminder (*“Please ensure you have permission from all participants before recording”*), permission requests, an optional speech model download, and the notes folder. Design in §10.10.
 
 ### 10.2 Copy Consent Notice (exact string)
 The persistent **Copy consent notice** button in the menu/privacy settings copies exactly:
@@ -200,6 +201,7 @@ Sentence case for all labels. Except for the two strings locked in §10.2 and §
 | Transcribing | Transcribing | Progress, “Both lanes are being transcribed on this Mac.” | None |
 | Note saved | Note saved | Filename and folder | **Open note**, Show in Finder |
 | No speech | Nothing recorded | None | None |
+| Speech model needed | Waiting for the speech model | “Your recording is saved. Download the speech model (630 MB) to turn it into a note.” Shows progress while downloading | **Download**, Not now |
 | Setup unfinished | Finish setting up | What is still missing, in words | **Continue setup** (opens §10.10) |
 
 - **Always at the bottom:** Copy consent notice, Settings… (⌘,), Quit Jyst (⌘Q).
@@ -221,7 +223,11 @@ Reference: [`quit-light.png`](design/quit-light.png), [`quit-dark.png`](design/q
 | Quit without transcribing | Stops recording and quits. No note is written, now or later. The audio follows the retention setting |
 | Keep recording (Esc) | Closes the dialog. Nothing changes |
 
-- **Dialog copy:** title “Quit while recording?”, text “Jyst has recorded 41 minutes of this Zoom call. If you quit without transcribing, no note will be saved.” Use the real duration and app; under one minute, say “less than a minute”.
+- **Dialog copy:** title “Quit while recording?”, text “Jyst has recorded 41 minutes of this Zoom call. If you quit without transcribing, no note will be saved and the audio will be deleted after 7 days.” Use the real duration and app; under one minute, say “less than a minute”.
+- **The warning must match the retention setting,** so the user knows what they lose. The second sentence ends:
+  - After 7 or 30 days: “…no note will be saved and the audio will be deleted after 7 days.” (or 30)
+  - Right after transcribing: “…no note will be saved and the audio will be deleted right away.”
+  - Never: “…no note will be saved. The audio stays on this Mac.”
 - **After Transcribe and quit,** the popover shows the Transcribing state with “Jyst will quit when the note is saved.” A no-speech result (§6.3) quits after showing “Nothing recorded”. If the speech model is not downloaded yet, Jyst quits right away and transcribes the next time it opens.
 - **Quitting while transcribing, with no active recording,** needs no confirmation. The audio is kept and transcription resumes the next time Jyst opens.
 - **Log out, restart, shut down, or a crash** must not lose a recording. Jyst does not hold up the system with the dialog: it keeps the audio already on disk and transcribes it the next time it opens.
@@ -262,6 +268,7 @@ One standard macOS settings window with no tabs. Changes apply immediately; ther
 | Recording | Stop after silence | Menu: 30 seconds, 60 seconds (default), 2 minutes, 5 minutes |
 | Notes and audio | Save notes in | Current folder + **Choose…**. Default: `~/Documents/Jyst` |
 | Notes and audio | Delete recordings | Menu: Right after transcribing, After 7 days (default), After 30 days, Never |
+| Notes and audio | Speech model | “Ready”, download progress, or **Download** with the size |
 | Permissions | Microphone, System Audio Recording | Status in words + an action when something is wrong |
 | Permissions | Consent notice | **Copy consent notice** button (§10.2) |
 
@@ -281,16 +288,18 @@ One standard macOS settings window with no tabs. Changes apply immediately; ther
 ### 10.10 First Run
 Reference: [`first-run-light.png`](design/first-run-light.png), [`first-run-dark.png`](design/first-run-dark.png).
 
-One small window, shown once. A popover would close as soon as macOS shows a permission prompt, and a new menu bar icon is easy to miss.
+One small “Getting started” window, shown once after installation. A popover would close as soon as macOS shows a permission prompt, and a new menu bar icon is easy to miss. **Installing stays lightweight:** nothing large downloads until the user asks for it, and everything here can be changed later in Settings.
 
-- **Three rows, any order:** Microphone, System Audio Recording, Speech model. Each says why it is needed and shows its status.
+- **Four rows, any order:** Microphone, System Audio Recording, Speech model, Save notes in. Each says why it is needed and shows its status.
 - **Permission prompts appear only after the user clicks Allow** on that row, never on launch. If permission was denied, the row says “Not allowed” with the amber symbol and the button becomes **Open System Settings**.
-- **The speech model downloads automatically** when the window opens (~630 MB), with real progress in MB. It resumes after an interruption or relaunch. On failure, show “Download paused. Check your internet connection.” + **Try again**.
+- **The speech model downloads only after the user clicks Download** (~630 MB, size always shown). Show real progress in MB, and resume after an interruption or relaunch. On failure, show “Download paused. Check your internet connection.” + **Try again**. v0.1.0 offers one model; the row leaves room for a choice of models later.
+- **Save notes in** is already set to `~/Documents/Jyst`, with **Choose…** to change it.
 - **Consent reminder card,** exact text: “Please ensure you have permission from all participants before recording”.
-- **Done** is available once both permissions are allowed, even if the model is still downloading. If macOS does not report the system audio result, show “Not checked yet” (§10.9) and allow **Done** rather than leaving the user stuck. Calls can be recorded meanwhile; transcription starts when the model is ready.
+- **Done** is available once both permissions are allowed. The model and folder are optional. If macOS does not report the system audio result, show “Not checked yet” (§10.9) and allow **Done** rather than leaving the user stuck.
 - **After Done,** the window closes and the popover opens once, so the user sees where Jyst lives.
 - **Closing the window early** is fine. The popover shows the Setup unfinished state (§10.5) while a permission is known to be missing.
 - No account, email, tour, or usage-data question.
+- **Build order:** this window can come after the core recording flow. Until it exists, the Setup unfinished and Speech model needed popover states (§10.5) cover the same steps, and the consent reminder must still appear once before the first recording.
 
 ## 11. MCP Server (Deferred to v0.2.0)
 
@@ -298,7 +307,7 @@ v0.2.0 ships a local read-only MCP stdio server (`jyst mcp`) exposing `list_meet
 
 ## 12. Privacy & Security
 - Raw audio never leaves the Mac.
-- v0.1.0 makes outbound network requests only to download the Parakeet model on first run. No other outbound network activity.
+- v0.1.0 makes outbound network requests only to download the Parakeet model when the user asks for it. No other outbound network activity.
 - Audio files use `0600` permissions and follow the retention policy.
 - Consent reminder at onboarding, copyable consent notice in the menu, visible recording indicator whenever capture is active.
 - Security reports go privately to `hello@jyst.dev` (never public issues).
