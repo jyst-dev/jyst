@@ -22,8 +22,8 @@
 | Recording start trigger | **Prompt to record** when a supported call is detected. Manual start is always available. Settings includes an off-by-default **Start recording automatically when a call is detected** toggle; when enabled, Jyst still shows a notification and the recording indicator. |
 | Empty / no-speech captures | If no speech is detected, delete the audio and show a brief **“Nothing recorded”** notice. No note is written. |
 | Tier-1 apps (v0.1.0) | **Native Zoom and native Microsoft Teams only.** Browser calls (Google Meet, browser Zoom/Teams) and other apps are **deferred to v0.2.0**. |
-| App UI surface | **Menu bar popover + Settings.** No main library window in v0.1.0; notes are browsed in Finder/Obsidian. |
-| Visual design | Two-bar mark in the menu bar; the item **widens to show a red dot and elapsed time while recording**. Lane colors: apricot for `You`, aqua for `Others`. Full design in §10.4–§10.8. |
+| App UI surface | **Menu bar popover + Settings,** plus a one-time welcome window on first run (§10.10). No main library window in v0.1.0; notes are browsed in Finder/Obsidian. |
+| Visual design | Two-bar mark in the menu bar; the item **widens to show a red dot and elapsed time while recording**. Lane colors: apricot for `You`, aqua for `Others`. Full design in §10.4–§10.10. |
 | Code layout | SwiftPM package (`JystAudio`, `JystCore`) + thin Xcode app target (`JystApp`). `Packages/AudioTap/` is a path-local SwiftPM subpackage vendored from `pasrom/meeting-transcriber` (MIT). CLI (`jyst`) and MCP (`JystMCP`) targets return with v0.2.0. Unit tests run with `swift test`. |
 | Markdown format | Flat YAML frontmatter with `format_version: 1`, parser-tolerant of unknown keys, + timestamped speaker-labeled transcript. **Filename:** `<App> - YYYY-MM-DD HH-mm.md`. Summary-derived titles return with summarization in v0.2.0. |
 | Silence timeout | **60 seconds** default, configurable in Settings. |
@@ -161,14 +161,14 @@ v0.2.0 adds: `{TITLE}`, `{SUMMARY}`, `{ACTION_ITEMS}`, `{DECISIONS}`.
 
 ### 10.1 Surfaces
 - **Menu bar popover:** idle / recording state, elapsed time, lane level indicators, start/stop, detected-app prompt, audio health warnings. States and copy in §10.5.
-- **Settings (v0.1.0 surface — all other settings deferred):**
+- **Settings (v0.1.0 surface — all other settings deferred; design in §10.9):**
   - Audio input device (mic selection)
   - Auto-record toggle (“Start recording automatically when a call is detected”, off by default)
   - Silence timeout (default 60 s)
   - Audio retention (default 7 days)
   - Notes directory (default `~/Documents/Jyst/`)
   - Permissions / diagnostics panel
-- **Onboarding:** zero-config first run with a subtle consent reminder (*“Please ensure you have permission from all participants before recording”*), permission requests, and model download progress.
+- **Onboarding:** zero-config first run with a subtle consent reminder (*“Please ensure you have permission from all participants before recording”*), permission requests, and model download progress. Design in §10.10.
 
 ### 10.2 Copy Consent Notice (exact string)
 The persistent **Copy consent notice** button in the menu/privacy settings copies exactly:
@@ -200,6 +200,7 @@ Sentence case for all labels. Except for the two strings locked in §10.2 and §
 | Transcribing | Transcribing | Progress, “Both lanes are being transcribed on this Mac.” | None |
 | Note saved | Note saved | Filename and folder | **Open note**, Show in Finder |
 | No speech | Nothing recorded | None | None |
+| Setup unfinished | Finish setting up | What is still missing, in words | **Continue setup** (opens §10.10) |
 
 - **Always at the bottom:** Copy consent notice, Settings… (⌘,), Quit Jyst (⌘Q).
 - **Lane rows:** `You` shows the microphone actually in use (e.g. “Built-in microphone”). `Others` shows the call app (e.g. “Zoom audio”).
@@ -209,9 +210,21 @@ Sentence case for all labels. Except for the two strings locked in §10.2 and §
 - **Popover position stays fixed** while it is open, even when the menu bar item changes width, so buttons do not move under the pointer.
 
 ### 10.6 Closing and Quitting
+Reference: [`quit-light.png`](design/quit-light.png), [`quit-dark.png`](design/quit-dark.png).
+
 - Closing the popover never affects a recording.
-- **Quitting while recording** stops capture and finalizes the audio on disk before the app exits. Transcription resumes the next time Jyst opens.
-- **Quitting while transcribing** keeps the audio and resumes the next time Jyst opens.
+- **Quitting while recording asks first.** Recording continues until the user chooses:
+
+| Button | What happens |
+| --- | --- |
+| **Transcribe and quit** (default, Return) | Stops recording, transcribes what was recorded, saves the note, then quits |
+| Quit without transcribing | Stops recording and quits. No note is written, now or later. The audio follows the retention setting |
+| Keep recording (Esc) | Closes the dialog. Nothing changes |
+
+- **Dialog copy:** title “Quit while recording?”, text “Jyst has recorded 41 minutes of this Zoom call. If you quit without transcribing, no note will be saved.” Use the real duration and app; under one minute, say “less than a minute”.
+- **After Transcribe and quit,** the popover shows the Transcribing state with “Jyst will quit when the note is saved.” A no-speech result (§6.3) quits after showing “Nothing recorded”. If the speech model is not downloaded yet, Jyst quits right away and transcribes the next time it opens.
+- **Quitting while transcribing, with no active recording,** needs no confirmation. The audio is kept and transcription resumes the next time Jyst opens.
+- **Log out, restart, shut down, or a crash** must not lose a recording. Jyst does not hold up the system with the dialog: it keeps the audio already on disk and transcribes it the next time it opens.
 - Audio waiting to be transcribed is never deleted by the retention setting, including *delete immediately*.
 
 ### 10.7 Color
@@ -236,6 +249,48 @@ Lane colors identify who is speaking and are used the same way everywhere: `You`
 - The brand shows only in the mark, the lane rows, and the primary button. Settings uses plain system styling.
 - Respect Reduce Motion (no width or level animation), Reduce Transparency, and Increase Contrast.
 - **App icon:** [`docs/design/jyst-app-icon.svg`](design/jyst-app-icon.svg) is full-bleed source artwork. Export it through Apple's current icon template, which supplies the corner shape and margins.
+
+### 10.9 Settings Window
+Reference: [`settings-light.png`](design/settings-light.png), [`settings-dark.png`](design/settings-dark.png).
+
+One standard macOS settings window with no tabs. Changes apply immediately; there is no Save button.
+
+| Section | Setting | Control and default |
+| --- | --- | --- |
+| Recording | Microphone | Menu of input devices. Default: System default |
+| Recording | Start recording automatically when a call is detected | Switch. Default: off |
+| Recording | Stop after silence | Menu: 30 seconds, 60 seconds (default), 2 minutes, 5 minutes |
+| Notes and audio | Save notes in | Current folder + **Choose…**. Default: `~/Documents/Jyst` |
+| Notes and audio | Delete recordings | Menu: Right after transcribing, After 7 days (default), After 30 days, Never |
+| Permissions | Microphone, System Audio Recording | Status in words + an action when something is wrong |
+| Permissions | Consent notice | **Copy consent notice** button (§10.2) |
+
+- **Under Microphone:** “With AirPods and other Bluetooth headphones, Jyst uses the Mac’s built-in microphone.” This explains §6.5; it is not an override.
+- **Under Delete recordings:** “Notes are always kept.”
+- **Changing the notes folder** affects new notes only. Existing notes are not moved. If the folder is missing or not writable when a note is saved, save to `~/Documents/Jyst` and say so.
+- **During a recording,** a new microphone or silence setting applies from the next recording.
+- **Permission status** (diagnostics, §6.4):
+
+| Status | Meaning | Action |
+| --- | --- | --- |
+| Allowed | Granted, and sound arrives | None |
+| Not allowed | Denied in macOS | **Open System Settings** |
+| No sound arriving | Granted but broken/desynced | “Turn Jyst off and on again in System Settings.” + **Open System Settings** |
+| Not checked yet | macOS does not report a status and nothing has been recorded | None. Never guess “Allowed” |
+
+### 10.10 First Run
+Reference: [`first-run-light.png`](design/first-run-light.png), [`first-run-dark.png`](design/first-run-dark.png).
+
+One small window, shown once. A popover would close as soon as macOS shows a permission prompt, and a new menu bar icon is easy to miss.
+
+- **Three rows, any order:** Microphone, System Audio Recording, Speech model. Each says why it is needed and shows its status.
+- **Permission prompts appear only after the user clicks Allow** on that row, never on launch. If permission was denied, the row says “Not allowed” with the amber symbol and the button becomes **Open System Settings**.
+- **The speech model downloads automatically** when the window opens (~630 MB), with real progress in MB. It resumes after an interruption or relaunch. On failure, show “Download paused. Check your internet connection.” + **Try again**.
+- **Consent reminder card,** exact text: “Please ensure you have permission from all participants before recording”.
+- **Done** is available once both permissions are allowed, even if the model is still downloading. If macOS does not report the system audio result, show “Not checked yet” (§10.9) and allow **Done** rather than leaving the user stuck. Calls can be recorded meanwhile; transcription starts when the model is ready.
+- **After Done,** the window closes and the popover opens once, so the user sees where Jyst lives.
+- **Closing the window early** is fine. The popover shows the Setup unfinished state (§10.5) while a permission is known to be missing.
+- No account, email, tour, or usage-data question.
 
 ## 11. MCP Server (Deferred to v0.2.0)
 
@@ -299,8 +354,8 @@ Verbatim copies, each with attribution header and `THIRD-PARTY-NOTICES.md` entry
 - [ ] Populate `THIRD-PARTY-NOTICES.md` with every direct SwiftPM dependency, every vendored file (upstream path + commit SHA), and the Parakeet model's license.
 - [ ] Verify `format_version: 1` frontmatter is emitted and round-trips through a parser that ignores unknown keys.
 - [ ] Verify exact UI copy for consent reminder, Copy consent notice (§10.2), and “Nothing recorded”.
-- [ ] Verify the menu bar item and every popover state against §10.4–§10.8 in light and dark mode, including a call longer than one hour and a lane warning.
-- [ ] Verify that quitting while recording or transcribing loses nothing and transcription resumes on next launch (§10.6).
+- [ ] Verify the menu bar item, every popover state, Settings, and first run against §10.4–§10.10 in light and dark mode, including a call longer than one hour and a lane warning.
+- [ ] Verify all three choices in the quit dialog, and that quitting while transcribing, a restart, or a crash loses no audio and transcription resumes on next launch (§10.6).
 - [ ] Verify macOS 14.2 minimum build and run on real Apple Silicon hardware.
 - [ ] Verify end-to-end recording of a native Zoom call and a native Teams call.
 - [ ] GitHub Actions release workflow verified end-to-end: signed + notarized DMG + Homebrew cask update.

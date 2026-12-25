@@ -25,9 +25,9 @@
 - **Dual auto-stop:** call process/assertion end + silence timeout (60 s default, configurable).
 - **Empty captures:** discard with “Nothing recorded” notice. No note written.
 - **Audio retention:** auto-delete raw audio after 7 days by default (forever / 7 / 30 days / immediately). Notes always kept.
-- **UI surface:** menu bar popover + Settings only. No main library window.
-- **Visual design:** follow `docs/SPEC.md` §10.4–§10.8 and the reference pictures in `docs/design/`. Static two-bar mark; the menu bar item widens to a red dot + elapsed time while recording. `You` is always apricot, `Others` is always aqua. Red means recording, amber means a warning. Native controls and materials, not a copy of the website's CSS.
-- **Quitting:** quitting while recording or transcribing never loses audio; transcription resumes on next launch (`docs/SPEC.md` §10.6).
+- **UI surface:** menu bar popover + Settings, plus a one-time welcome window on first run. No main library window.
+- **Visual design:** follow `docs/SPEC.md` §10.4–§10.10 and the reference pictures in `docs/design/`. Static two-bar mark; the menu bar item widens to a red dot + elapsed time while recording. `You` is always apricot, `Others` is always aqua. Red means recording, amber means a warning. Native controls and materials, not a copy of the website's CSS.
+- **Quitting:** quitting while recording always asks first: *Transcribe and quit*, *Quit without transcribing*, or *Keep recording*. Quitting while transcribing, a restart, or a crash never loses audio; transcription resumes on next launch (`docs/SPEC.md` §10.6).
 - **Code layout:** SwiftPM package (`JystAudio`, `JystCore`) + thin Xcode `JystApp` target. `Packages/AudioTap/` vendored from pasrom (MIT). CLI (`jyst`) and MCP (`JystMCP`) targets return with v0.2.0.
 - **Note format & title:** Flat YAML frontmatter with `format_version: 1`, parser-tolerant of unknown keys, + timestamped speaker-labeled transcript. Filename `<App> - YYYY-MM-DD HH-mm.md` (summary-derived titles return in v0.2.0).
 - **MCP:** Deferred to v0.2.0. Will use `modelcontextprotocol/swift-sdk`.
