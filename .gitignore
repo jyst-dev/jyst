@@ -5,3 +5,9 @@
 # .claude/commands/ and ARE committed; only the per-user file here
 # is ignored.
 .claude/settings.local.json
+
+# SwiftPM build output
+.build/
+
+# Xcode user-specific data
+xcuserdata/
