@@ -167,7 +167,7 @@ v0.2.0 adds: `{TITLE}`, `{SUMMARY}`, `{ACTION_ITEMS}`, `{DECISIONS}`.
   - Audio input device (mic selection)
   - Auto-record toggle (“Start recording automatically when a call is detected”, off by default)
   - Silence timeout (default 60 s)
-  - Audio retention (default 7 days)
+  - Delete recordings (default: After 7 days)
   - Notes directory (default `~/Documents/Jyst/`)
   - Speech model (status and download)
   - Permissions / diagnostics panel
@@ -187,7 +187,7 @@ Reference: [`docs/design/states-light.png`](design/states-light.png), [`docs/des
 - **Icon:** the two-bar mark ([`docs/design/jyst-mark.svg`](design/jyst-mark.svg)), drawn as a template image so macOS adapts it to the menu bar. The mark itself is identical in every state and never animates.
 - **Not recording:** icon only. This includes idle, call detected, transcribing, and note saved.
 - **Recording:** the item widens to `[mark] [red dot] [elapsed time]`, e.g. `[mark] ● 41:19`. The mark always stays, to the left of the dot. The dot is system red and steady, not blinking.
-- **Elapsed time:** `MM:SS` under one hour (`04:07`), `H:MM:SS` from one hour (`1:02:03`). Use monospaced digits so the width changes only at the one-hour mark.
+- **Elapsed time:** `MM:SS` under one hour, with minutes always two digits (`00:00`, `04:07`), then `H:MM:SS` from one hour (`1:02:03`). With monospaced digits, the width changes only at one hour and again at ten hours.
 - **Lane warning (§6.4):** an amber warning symbol appears between the mark and the dot. The dot and time stay visible, because recording continues on the healthy lane.
 - **Visible whenever capture is active,** with the popover open or closed. It cannot be turned off.
 - **VoiceOver:** the item reads its state, e.g. “Jyst, recording, 41 minutes”. Do not announce every second.
@@ -203,18 +203,18 @@ Sentence case for all labels. Except for the two strings locked in §10.2 and §
 | Transcribing | Transcribing | Progress, “Both lanes are being transcribed on this Mac.” | None |
 | Note saved | Note saved | Filename and folder | **Open note**, Show in Finder |
 | No speech | Nothing recorded | None | None |
-| Speech model needed | Waiting for the speech model | “Your recording is saved. Download the speech model (630 MB) to turn it into a note.” Shows progress while downloading | **Download**, Not now |
+| Speech model needed | Waiting for the speech model | “Your recording is saved. Download the speech model (`<size>`) to turn it into a note.” `<size>` is the real download size, e.g. 630 MB (§10.10). Shows progress while downloading | **Download**, Not now |
 | Setup unfinished | Finish setting up | What is still missing, in words | **Continue setup** (opens §10.10) |
 
 - **Always at the bottom:** Copy consent notice, Settings… (⌘,), Quit Jyst (⌘Q).
-- **Lane rows:** `You` shows the microphone actually in use (e.g. “Built-in microphone”). `Others` shows the call app (e.g. “Zoom audio”).
+- **Lane rows:** `You` shows the microphone actually in use (e.g. “Built-in microphone”). With AirPods or other Bluetooth headphones as the output, that is the built-in microphone even if another one is chosen in Settings (§6.5). `Others` shows the call app (e.g. “Zoom audio”).
 - **Lane warning:** the affected row replaces its level with the amber symbol and says what is wrong in words. Denied and broken/desynced permissions get different text and link to diagnostics (§6.4).
 - **Not now** dismisses the prompt for that call only.
 - **A new recording always takes priority** in the popover. Transcription of an earlier call continues in the background.
 - **Popover position stays fixed** while it is open, even when the menu bar item changes width, so buttons do not move under the pointer.
 
 ### 10.6 Closing and Quitting
-Reference: [`quit-light.png`](design/quit-light.png), [`quit-dark.png`](design/quit-dark.png).
+Reference: [`docs/design/quit-light.png`](design/quit-light.png), [`docs/design/quit-dark.png`](design/quit-dark.png).
 
 - Closing the popover never affects a recording.
 - **Quitting while recording asks first.** Recording continues until the user chooses:
@@ -252,11 +252,11 @@ Lane colors identify who is speaking and are used the same way everywhere: `You`
 - Use the system font, standard popover material, and native controls. Follow the system light/dark setting; there is no in-app theme switch.
 - The brand shows only in the mark, the lane rows, and the primary button. Settings uses plain system styling.
 - Respect Reduce Motion (no width or level animation), Reduce Transparency, and Increase Contrast.
-- **Which artwork to use:** [`jyst-mark.svg`](design/jyst-mark.svg) is a black template, only for places where the system supplies the color, such as the menu bar. Anywhere the mark appears in color (welcome window, About, dialogs), use the app icon.
+- **Which artwork to use:** [`docs/design/jyst-mark.svg`](design/jyst-mark.svg) is a black template, only for places where the system supplies the color, such as the menu bar. Anywhere the mark appears in color (welcome window, About, dialogs), use the app icon.
 - **App icon:** [`docs/design/jyst-app-icon.svg`](design/jyst-app-icon.svg) is full-bleed source artwork. Export it through Apple's current icon template, which supplies the corner shape and margins.
 
 ### 10.9 Settings Window
-Reference: [`settings-light.png`](design/settings-light.png), [`settings-dark.png`](design/settings-dark.png).
+Reference: [`docs/design/settings-light.png`](design/settings-light.png), [`docs/design/settings-dark.png`](design/settings-dark.png).
 
 One standard macOS settings window with no tabs. Changes apply immediately; there is no Save button.
 
@@ -285,7 +285,7 @@ One standard macOS settings window with no tabs. Changes apply immediately; ther
 | Not checked yet | macOS does not report a status and nothing has been recorded | None. Never guess “Allowed” |
 
 ### 10.10 First Run
-Reference: [`first-run-light.png`](design/first-run-light.png), [`first-run-dark.png`](design/first-run-dark.png).
+Reference: [`docs/design/first-run-light.png`](design/first-run-light.png), [`docs/design/first-run-dark.png`](design/first-run-dark.png).
 
 One small “Getting started” window, shown once after installation. A popover would close as soon as macOS shows a permission prompt, and a new menu bar icon is easy to miss. **Installing stays lightweight:** nothing large downloads until the user asks for it, and everything here can be changed later in Settings.
 
@@ -295,6 +295,7 @@ One small “Getting started” window, shown once after installation. A popover
 - **Save notes in** is already set to `~/Documents/Jyst`, with **Choose…** to change it.
 - **Consent reminder card,** exact text: “Please ensure you have permission from all participants before recording”.
 - **Done** is available once both permissions are allowed. The model and folder are optional. If macOS does not report the system audio result, show “Not checked yet” (§10.9) and allow **Done** rather than leaving the user stuck.
+- **If either permission is Not allowed,** Done stays unavailable until the user allows it in System Settings. The row updates by itself when they return, and they can still close the window and finish later.
 - **After Done,** the window closes and the popover opens once, so the user sees where Jyst lives.
 - **Closing the window early** is fine. The popover shows the Setup unfinished state (§10.5) while a permission is known to be missing.
 - No account, email, tour, or usage-data question.
