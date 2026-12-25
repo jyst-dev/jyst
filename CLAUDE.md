@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository State
 
-**Pre-implementation.** As of this writing the repo contains only product and architecture documentation — there is no Swift code, no `Package.swift`, and no Xcode project. The SwiftPM layout described below is planned, not present.
+**Scaffold landed, no feature code yet.** The SwiftPM manifest and empty `JystAudio` / `JystCore` library and test targets exist; both `swift build` and `swift test` are green. The `JystApp` Xcode target and `Packages/AudioTap/` vendored subpackage (SPEC §5) are not yet declared — they arrive with the PRs that first need them.
 
 Before proposing or writing implementation work, read:
 
@@ -16,14 +16,12 @@ When `docs/SPEC.md` and `AGENTS.md` conflict, `docs/SPEC.md` wins. If either con
 
 Features marked **Deferred to v0.2.0** in `docs/SPEC.md` are intentionally out of v0.1.0 scope. The product vision retains them; they do not come back to v0.1.0 without explicit user approval.
 
-## Planned Toolchain Commands
-
-Not yet usable (no package manifest exists). Once `Package.swift` lands these are the intended entry points:
+## Toolchain Commands
 
 ```bash
 swift build                     # build the SwiftPM package
 swift test                      # run unit tests for JystAudio / JystCore
-swift test --filter <SuiteName> # run a single test suite / case
+swift test --filter <TestName>  # run a single test by its @Test function name
 ```
 
 The macOS menu bar app (`JystApp`, bundle id `dev.jyst.Jyst`) builds through a thin Xcode target that depends on the SwiftPM package; `swift build` alone will not produce the `.app`.
@@ -40,7 +38,7 @@ Jyst is a local-first macOS menu bar app that captures meeting audio via Core Au
 - **No Screen Recording permission. No Accessibility permission.** Call detection uses macOS power assertions (`IOPMCopyAssertionsByProcess`) for native Zoom and Teams. Only Microphone + System Audio Recording permissions are requested.
 - **Dual auto-stop.** A session ends when the call process/assertion ends OR after a configurable silence timeout (60 s default). Silence is measured per-channel so a broken-but-granted TCC permission on one lane does not mask an active call.
 
-### Planned module boundaries (`Sources/`)
+### Module boundaries (`Sources/`)
 
 ```
 JystAudio   Core Audio Taps (via Packages/AudioTap), AVAudioEngine mic, call detection, silence detector, TCC health, AirPods HFP default
