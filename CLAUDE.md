@@ -95,3 +95,14 @@ Before adopting any Swift package dependency or downloaded model, verify its lic
 - **Open an Issue before writing code** for new features or architectural changes — the repo rejects drive-by PRs.
 
 Contributions are accepted under a CLA that grants `jyst-dev` relicensing rights (MIT → GPLv3 or commercial). Flag this to the user if they ask you to add a contribution from an external author. Vendored MIT code from the reference repos is *not* bound by our CLA — upstream contributors never signed it; their code stays MIT.
+
+## Code Review
+
+Jyst uses Claude Code's built-in `/code-review` skill for AI review, anchored on the authoritative rubric in `docs/REVIEW-RUBRIC.md`. Human reviewers apply the same rubric.
+
+- **Review a diff / branch / PR:** `/code-review high` (or `xhigh` for a thorough local pass; `ultra` launches the multi-agent cloud review on a large change). Returns a prioritized list of blockers and nits grounded in the rubric and this file's rules.
+- **Apply findings:** `/code-review high --fix` applies reviewer-suggested edits to the working tree.
+- **Post inline PR comments:** `/code-review high --comment <PR#>`.
+- **Rubric:** `docs/REVIEW-RUBRIC.md` — ten blocker rules + nit list + build-hygiene gates. Keep it current; both humans and `/code-review` depend on it.
+
+Implementation itself happens in a normal Claude Code session, guided by `docs/SPEC.md`, `AGENTS.md`, and this file. The standard loop is: user prompts → Claude implements → `/code-review` → fix blockers → user opens PR.

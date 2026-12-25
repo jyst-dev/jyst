@@ -1,1 +1,7 @@
 .local/
+
+# Claude Code per-user settings. Any project-wide agent definitions
+# or slash commands we add later go under .claude/agents/ or
+# .claude/commands/ and ARE committed; only the per-user file here
+# is ignored.
+.claude/settings.local.json
