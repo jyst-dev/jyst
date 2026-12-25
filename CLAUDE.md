@@ -61,7 +61,7 @@ Keep `JystAudio` free of UI and summarization concerns. It's the module most lik
 
 - **No virtual audio drivers, no Screen Recording permission, no Accessibility permission.** Core Audio Taps only.
 - **Never pre-mix Lane A and Lane B before ASR.**
-- **No bundled LLM runtime.** ~20 MB app-size target depends on this; model weights download on first run.
+- **No bundled LLM runtime.** ~20 MB app-size target depends on this; model weights download when the user asks, during first run or later.
 - **No HuggingFace token requirement** for any model.
 - **Raw audio never leaves the Mac.** v0.1.0 has no outbound network beyond the Parakeet model download.
 - **UI tone:** calm, tactile, non-aggressive. Avoid *Kill, Cut, Stop-clutter, Overhear* in copy.

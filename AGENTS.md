@@ -17,19 +17,22 @@
 5. **Friendly and positive tone.** All UI copy is calm, tactile, and non-aggressive. Avoid words like *Kill, Cut, Stop-clutter, Overhear*.
 
 ## Locked v0.1.0 Decisions
-- **Transcription:** Parakeet TDT 0.6B v3 (~630 MB) via FluidAudio (CoreML/ANE). Single engine. Auto-detect language with English fallback. Model downloaded on first run. WhisperKit deferred to v0.2.0.
+- **Transcription:** Parakeet TDT 0.6B v3 (~630 MB) via FluidAudio (CoreML/ANE). Single engine. Auto-detect language with English fallback. Model is not bundled and downloads only when the user asks, during first run or later; recordings wait for it. WhisperKit deferred to v0.2.0.
 - **Diarization:** Sortformer via FluidAudio (overlap-aware) on Lane B only. Lane A is always `You`. Lane B labels `Speaker 1..N`. No known-speaker suggestions, no voice embeddings in v0.1.0.
 - **Summarization:** Deferred to v0.2.0. v0.1.0 writes transcript-only Markdown notes. No LLM integration, no Keychain-stored provider keys, no cloud summarization UX.
 - **Recording start:** Prompt on supported call detection. Manual start always available. Off-by-default global *Start recording automatically when a call is detected* toggle; still shows notification + indicator when enabled.
 - **Tier-1 apps:** Native Zoom + native Microsoft Teams only. Browser calls and all other apps deferred to v0.2.0.
 - **Dual auto-stop:** call process/assertion end + silence timeout (60 s default, configurable).
 - **Empty captures:** discard with “Nothing recorded” notice. No note written.
-- **Audio retention:** auto-delete raw audio after 7 days by default (forever / 7 / 30 days / immediately). Notes always kept.
-- **UI surface:** menu bar popover + Settings only. No main library window.
+- **Audio retention:** auto-delete raw audio after 7 days by default (options: Right after transcribing / After 7 days / After 30 days / Never). Audio without a note yet is always kept until transcribed or explicitly discarded. Notes always kept.
+- **UI surface:** menu bar popover + Settings, plus a one-time welcome window on first run. No main library window.
+- **Visual design:** follow `docs/SPEC.md` §10.4–§10.10 and the reference pictures in `docs/design/`. Static two-bar mark; the menu bar item widens to a red dot + elapsed time while recording. `You` is always apricot, `Others` is always aqua. Red means recording, amber means a warning. Native controls and materials, not a copy of the website's CSS.
+- **Quitting:** quitting while recording always asks first: *Transcribe and quit*, *Quit without transcribing* (deletes that recording's audio immediately), or *Keep recording*. Quitting while transcribing, a restart, or a crash never loses audio; transcription resumes on next launch (`docs/SPEC.md` §10.6).
 - **Code layout:** SwiftPM package (`JystAudio`, `JystCore`) + thin Xcode `JystApp` target. `Packages/AudioTap/` vendored from pasrom (MIT). CLI (`jyst`) and MCP (`JystMCP`) targets return with v0.2.0.
 - **Note format & title:** Flat YAML frontmatter with `format_version: 1`, parser-tolerant of unknown keys, + timestamped speaker-labeled transcript. Filename `<App> - YYYY-MM-DD HH-mm.md` (summary-derived titles return in v0.2.0).
 - **MCP:** Deferred to v0.2.0. Will use `modelcontextprotocol/swift-sdk`.
 - **Consent UX:** one-time first-run reminder card + persistent **Copy consent notice** button (exact copy in `docs/SPEC.md` §10.2) + visible menu bar recording indicator.
+- **Lightweight by default:** anything large is an optional, user-started download with its size shown. Never bundled, never automatic. Release builds fail if `Jyst.app` or the DMG is over 25 MB (`docs/SPEC.md` §4, §13).
 - **Releases:** Homebrew cask + notarized DMG via GitHub Actions. Developer ID signs, notarizes, staples. Sparkle 2 auto-updates deferred to v0.2.0.
 - **Swift toolchain:** `swift-tools-version: 6.2`, `swiftLanguageModes: [.v6]`, `.treatAllWarnings(as: .error)` per target, `platforms: [.macOS("14.2")]`. Strict concurrency complete.
 
@@ -44,7 +47,7 @@
 - Subtle consent reminder during first-run onboarding: *“Please ensure you have permission from all participants before recording.”*
 - Persistent **Copy consent notice** button (no OAuth, no chat integrations) copies exactly:
   > Hi — I'm recording this meeting with Jyst (jyst.dev) so we can share accurate notes. The audio stays on my Mac. Please let me know if you'd prefer I don't record.
-- v0.1.0 outbound network: only the Parakeet model download on first run. Nothing else.
+- v0.1.0 outbound network: only the Parakeet model download, started by the user. Nothing else.
 - Raw audio never leaves the Mac.
 
 ## Copy Policy for Reference Repos

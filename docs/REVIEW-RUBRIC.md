@@ -42,6 +42,7 @@ Nits are advisory. Builder may address or push back with reason.
 - `swift-format lint --strict` passes (once config lands)
 - `periphery scan` clean (once config lands)
 - No new compiler warnings
+- Release builds only: `Jyst.app` and the DMG are each 25 MB or smaller (SPEC §13, once the release workflow lands)
 
 ## Out of scope for this rubric
 
