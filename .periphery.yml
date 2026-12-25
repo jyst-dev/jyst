@@ -1,0 +1,23 @@
+# Periphery config — detects unused Swift code.
+#
+# Periphery's upstream is archived (homebrew formula is deprecated and
+# scheduled for removal on 2027-08-12). Revisit before then: fork,
+# switch to swift-syntax-based tooling, or drop the dead-code gate.
+# See CLAUDE.md "Local pre-PR checks".
+
+# JystAudio and JystCore are libraries consumed by the Xcode-only JystApp
+# target, which Periphery can't see. Treat public API as used.
+#
+# Tradeoff: public symbols that lose their only JystApp caller stay
+# retained. Revisit this (per-target retention, or scan JystApp through
+# an Xcode project) when real code starts accumulating in the modules.
+retain_public: true
+
+# Skip Periphery's own build pass; the index store is produced earlier
+# in scripts/precheck.sh as a side effect of `codeql database create
+# --command="swift build --build-system native --enable-index-store"`.
+# Running `periphery scan` directly (outside precheck) will fail unless
+# that same build is run first by hand.
+skip_build: true
+index_store_path:
+    - .build/arm64-apple-macosx/debug/index/store
