@@ -11,3 +11,7 @@
 
 # Xcode user-specific data
 xcuserdata/
+
+# Local CodeQL scan artifacts (see CLAUDE.md "Local security scan")
+.codeql-db/
+.codeql.sarif
