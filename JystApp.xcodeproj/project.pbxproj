@@ -11,12 +11,14 @@
 		700000000000000000000002 /* MenuBarContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000002 /* MenuBarContent.swift */; };
 		700000000000000000000003 /* JystAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 900000000000000000000001 /* JystAudio */; };
 		700000000000000000000004 /* JystCore in Frameworks */ = {isa = PBXBuildFile; productRef = 900000000000000000000002 /* JystCore */; };
+		700000000000000000000005 /* RecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000003 /* RecordingCoordinator.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		300000000000000000000001 /* Jyst.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Jyst.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		600000000000000000000001 /* JystApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JystApp.swift; sourceTree = "<group>"; };
 		600000000000000000000002 /* MenuBarContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarContent.swift; sourceTree = "<group>"; };
+		600000000000000000000003 /* RecordingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCoordinator.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -53,6 +55,7 @@
 			children = (
 				600000000000000000000001 /* JystApp.swift */,
 				600000000000000000000002 /* MenuBarContent.swift */,
+				600000000000000000000003 /* RecordingCoordinator.swift */,
 			);
 			name = JystApp;
 			path = Sources/JystApp;
@@ -135,6 +138,7 @@
 			files = (
 				700000000000000000000001 /* JystApp.swift in Sources */,
 				700000000000000000000002 /* MenuBarContent.swift in Sources */,
+				700000000000000000000005 /* RecordingCoordinator.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -273,6 +277,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Jyst;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Jyst records your microphone so it can transcribe meetings on this Mac. Audio stays local.";
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.jyst.Jyst;
 				PRODUCT_NAME = Jyst;
@@ -292,6 +297,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Jyst;
 				INFOPLIST_KEY_LSUIElement = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Jyst records your microphone so it can transcribe meetings on this Mac. Audio stays local.";
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.jyst.Jyst;
 				PRODUCT_NAME = Jyst;
