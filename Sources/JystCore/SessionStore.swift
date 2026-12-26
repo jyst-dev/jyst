@@ -57,11 +57,24 @@ public struct SessionStore: Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(metadata)
-        try data.write(to: url, options: [.atomic])
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: url.path
-        )
+
+        // Write the file with 0600 from byte zero rather than
+        // `Data.write(.atomic)` + `setAttributes` — the atomic-write
+        // rename briefly exposes a 0644 file under its target name
+        // (blocked today by the 0700 parent, but we want the file-level
+        // invariant to hold regardless). Clear any prior leftover first
+        // because `createFile` returns false if the path already exists.
+        let fm = FileManager.default
+        try? fm.removeItem(at: url)
+        guard
+            fm.createFile(
+                atPath: url.path,
+                contents: data,
+                attributes: [.posixPermissions: 0o600]
+            )
+        else {
+            throw Error.metadataWriteFailed(path: url.path)
+        }
     }
 
     public func stop(_ session: Session, endedAt: Date = Date()) -> Session {
@@ -75,6 +88,7 @@ public struct SessionStore: Sendable {
 
     public enum Error: Swift.Error, Equatable {
         case applicationSupportUnavailable
+        case metadataWriteFailed(path: String)
     }
 
     /// Create `root` and the intermediate ancestors we own with `0700`.

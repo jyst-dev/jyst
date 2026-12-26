@@ -31,17 +31,38 @@ final class RecordingCoordinator {
     private var session: Session?
     private var tickerTask: Task<Void, Never>?
 
+    /// User clicked the primary action button. State transitions happen
+    /// synchronously here so a second rapid click sees the in-progress
+    /// state and is ignored — a Task-scheduled flip is not fast enough
+    /// to debounce a double-click.
     func tapPrimary() {
         switch state {
-        case .idle: Task { await startFlow() }
-        case .recording: Task { await stopFlow() }
+        case .idle:
+            state = .requestingPermission
+            Task { await runStartFlow() }
         case .permissionDenied:
-            // Button in this state opens Settings; tapPrimary is a no-op.
-            break
+            // User came back from Settings and clicked again — retry the
+            // full flow, which also re-queries current permission.
+            state = .requestingPermission
+            Task { await runStartFlow() }
+        case .recording:
+            state = .stopping
+            Task { await runStopFlow() }
         case .error:
             state = .idle
         case .requestingPermission, .startingUp, .stopping:
+            // Operation in progress; ignore.
             break
+        }
+    }
+
+    /// Called when the menu-bar popover appears. If we are parked in
+    /// `.permissionDenied` but the user has flipped the Microphone
+    /// toggle in System Settings while we were hidden, drop back to
+    /// Idle so the Start button is reachable without an app relaunch.
+    func popoverDidAppear() {
+        if case .permissionDenied = state, MicPermission.current() == .authorized {
+            state = .idle
         }
     }
 
@@ -49,7 +70,7 @@ final class RecordingCoordinator {
         guard
             let url = URL(
                 string:
-                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+                    "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone"
             )
         else {
             return
@@ -61,8 +82,8 @@ final class RecordingCoordinator {
         state = .idle
     }
 
-    private func startFlow() async {
-        state = .requestingPermission
+    private func runStartFlow() async {
+        // state is already .requestingPermission from tapPrimary.
         let current = MicPermission.current()
         let permission: MicPermission =
             current == .authorized ? current : await MicPermission.request()
@@ -72,9 +93,11 @@ final class RecordingCoordinator {
         }
 
         state = .startingUp
+        var createdSession: Session?
         do {
             let store = try SessionStore(root: try SessionStore.defaultRoot())
             let newSession = try store.createSession()
+            createdSession = newSession
             let newRecorder = MicRecorder(outputURL: store.laneAURL(for: newSession))
             try newRecorder.start()
             session = newSession
@@ -83,13 +106,18 @@ final class RecordingCoordinator {
             state = .recording(startedAt: startedAt, elapsed: 0)
             startTicker(from: startedAt)
         } catch {
+            // Clean up the empty session directory on failure so we do
+            // not accumulate orphans under audio/ each time Start fails
+            // (mic busy, converter unavailable, disk full, etc.).
+            if let createdSession {
+                try? FileManager.default.removeItem(at: createdSession.directory)
+            }
             state = .error(error.localizedDescription)
         }
     }
 
-    private func stopFlow() async {
-        guard case .recording = state else { return }
-        state = .stopping
+    private func runStopFlow() async {
+        // state is already .stopping from tapPrimary.
         tickerTask?.cancel()
         tickerTask = nil
 

@@ -5,7 +5,7 @@ import Testing
 
 private func makeMetadata() -> SessionMetadata {
     SessionMetadata(
-        sessionID: SessionID(rawValue: "20261226-120000-abcdef"),
+        sessionID: SessionID(rawValue: "20261226-120000-abcdef")!,
         startedAt: Date(timeIntervalSince1970: 1_700_000_000),
         endedAt: Date(timeIntervalSince1970: 1_700_000_042),
         laneA: SessionMetadata.LaneAudio(
@@ -36,7 +36,7 @@ private func makeMetadata() -> SessionMetadata {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
     let variant = SessionMetadata(
-        sessionID: SessionID(rawValue: "20261226-120000-abcdef"),
+        sessionID: SessionID(rawValue: "20261226-120000-abcdef")!,
         startedAt: Date(timeIntervalSince1970: 0),
         endedAt: Date(timeIntervalSince1970: 1),
         laneA: SessionMetadata.LaneAudio(

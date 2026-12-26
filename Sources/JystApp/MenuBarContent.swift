@@ -44,6 +44,7 @@ struct MenuBarContent: View {
         }
         .padding(16)
         .frame(width: 280, alignment: .leading)
+        .onAppear { coordinator.popoverDidAppear() }
     }
 }
 

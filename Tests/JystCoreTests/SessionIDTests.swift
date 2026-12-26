@@ -40,8 +40,24 @@ import Testing
 }
 
 @Test func sessionIDEncodesAsBareString() throws {
-    let id = SessionID(rawValue: "20261226-120000-abcdef")
+    let id = SessionID(rawValue: "20261226-120000-abcdef")!
     let data = try JSONEncoder().encode(id)
     let json = String(decoding: data, as: UTF8.self)
     #expect(json == "\"20261226-120000-abcdef\"")
+}
+
+@Test func sessionIDRejectsIllFormedRawValues() {
+    #expect(SessionID(rawValue: "") == nil)
+    #expect(SessionID(rawValue: "20261226-120000-ABCDEF") == nil)  // uppercase hex
+    #expect(SessionID(rawValue: "20261226-120000-abcde") == nil)  // 5 hex chars
+    #expect(SessionID(rawValue: "20261226-120000-abcdefg") == nil)  // trailing char
+    #expect(SessionID(rawValue: "../etc/passwd") == nil)
+    #expect(SessionID(rawValue: "20261226_120000_abcdef") == nil)  // wrong separator
+}
+
+@Test func sessionIDDecodeRejectsIllFormedPayload() {
+    let decoder = JSONDecoder()
+    #expect(throws: DecodingError.self) {
+        try decoder.decode(SessionID.self, from: Data("\"../etc\"".utf8))
+    }
 }

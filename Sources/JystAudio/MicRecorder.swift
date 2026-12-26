@@ -187,9 +187,15 @@ public final class MicRecorder: @unchecked Sendable {
 
             var error: NSError?
             var consumed = false
+            // `.noDataNow` (not `.endOfStream`) between taps: the converter
+            // keeps its resampler state across `convert` calls, so lying
+            // about the stream ending every ~85 ms would re-prime the
+            // polyphase filter and create audible boundaries in the
+            // 48 kHz → 16 kHz output. `.endOfStream` is reserved for
+            // `_stop()` if we ever add an explicit drain pass.
             _ = converter.convert(to: outBuffer, error: &error) { _, outStatus in
                 if consumed {
-                    outStatus.pointee = .endOfStream
+                    outStatus.pointee = .noDataNow
                     return nil
                 }
                 consumed = true
