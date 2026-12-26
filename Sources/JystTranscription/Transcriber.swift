@@ -1,0 +1,76 @@
+@preconcurrency import FluidAudio
+import Foundation
+import JystCore
+
+/// The one entry point the app uses to turn a spooled PCM file into a
+/// `Transcript`. Hides FluidAudio behind a small adapter so swapping
+/// engines later (SPEC §7 "WhisperKit alternative deferred to v0.2.0")
+/// is a localized change.
+public actor Transcriber {
+    public enum Error: Swift.Error, Equatable {
+        case decoderInitFailed(String)
+        case transcriptionFailed(String)
+    }
+
+    private let model: SpeechModel
+
+    public init(model: SpeechModel) {
+        self.model = model
+    }
+
+    /// Transcribes the Lane A PCM file at `pcmFile`. Returned segments
+    /// are grouped from FluidAudio's per-token timings by pause
+    /// length (see `TranscriptGrouper`). Every segment carries the
+    /// `.you` speaker (SPEC §7 — Lane A is always You).
+    public func transcribeLaneA(pcmFile: URL) async throws -> Transcript {
+        let manager = try await model.prepare()
+        let samples = try PCMLoader.loadInt16LE(from: pcmFile)
+
+        var state: TdtDecoderState
+        do {
+            state = try TdtDecoderState()
+        } catch {
+            throw Error.decoderInitFailed(String(describing: error))
+        }
+
+        let result: ASRResult
+        do {
+            result = try await manager.transcribe(samples, decoderState: &state)
+        } catch {
+            throw Error.transcriptionFailed(String(describing: error))
+        }
+
+        let words = Self.extractWordTimings(from: result)
+        let segments = TranscriptGrouper.group(words: words, speaker: .you)
+        return Transcript(segments: segments)
+    }
+
+    /// Converts FluidAudio's `TokenTiming` array to our local
+    /// `JystCore.WordTiming` sequence. Falls back to a single word
+    /// covering the whole transcript duration when tokens aren't
+    /// emitted, so the Markdown output still has one
+    /// `[00:00:00] You:` line instead of nothing.
+    ///
+    /// Fully qualifying `JystCore.WordTiming` disambiguates from
+    /// FluidAudio's own `WordTiming` type, which is also in scope.
+    static func extractWordTimings(from result: ASRResult) -> [JystCore.WordTiming] {
+        if let tokens = result.tokenTimings, !tokens.isEmpty {
+            return tokens.map {
+                JystCore.WordTiming(
+                    text: $0.token,
+                    startSeconds: $0.startTime,
+                    endSeconds: $0.endTime
+                )
+            }
+        }
+        let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return [] }
+        return [
+            JystCore.WordTiming(
+                text: text,
+                startSeconds: 0,
+                endSeconds: result.duration
+            )
+        ]
+    }
+}

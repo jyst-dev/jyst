@@ -10,13 +10,14 @@ This file lists direct code dependencies and vendored code and their licenses. *
 
 | Package | Repository | Version / Pinning | License | Used In |
 | --- | --- | --- | --- | --- |
-| *None yet* | — | — | — | — |
+| FluidAudio | [`FluidInference/FluidAudio`](https://github.com/FluidInference/FluidAudio) | `from: "0.17.7"` | Apache-2.0 | `JystTranscription` — Parakeet TDT v3 ASR (CoreML) |
+
+Apache-2.0 attribution for FluidAudio is satisfied by its `LICENSE` file bundled inside the resolved package checkout and by this notice.
 
 ### Planned / Candidate Dependencies (not yet added — verify license before adoption)
 
 | Package | Repository | Planned Use | License |
 | --- | --- | --- | --- |
-| FluidAudio | `FluidInference/FluidAudio` | Parakeet TDT v3 ASR, speaker diarization | Verify before adding |
 | WhisperKit | `argmaxinc/WhisperKit` | Optional multilingual ASR | Verify before adding |
 
 ---
@@ -53,3 +54,7 @@ The following MIT-licensed projects informed Jyst's architecture; no source code
 ## Downloaded Model Weights
 
 Speech/diarization model weights downloaded at runtime may carry their own licenses separate from Jyst and from the inference libraries. Record each downloaded model and its license here before public release.
+
+| Model | Source | Downloaded To | License |
+| --- | --- | --- | --- |
+| Parakeet TDT 0.6B v3 (CoreML) | [`FluidInference/parakeet-tdt-0.6b-v3-coreml`](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml) | FluidAudio-managed cache under `~/Library/Application Support/FluidAudio/Models/` | Verify from HF model card before public release |

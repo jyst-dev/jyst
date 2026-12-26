@@ -17,6 +17,11 @@
 xcuserdata/
 DerivedData/
 
+# Xcode-managed mirror of Package.resolved. The root-level
+# Package.resolved is the committed source of truth; Xcode
+# regenerates this one on build and keeps it in agreement.
+JystApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+
 # Local CodeQL scan artifacts (see CLAUDE.md "Local security scan")
 .codeql-db/
 .codeql.sarif
