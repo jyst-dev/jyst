@@ -22,10 +22,14 @@
          </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
+   <!--
+      No <Testables> block: SwiftPM's JystAudioTests / JystCoreTests are
+      run via `swift test` (see CLAUDE.md "Toolchain Commands"), not
+      through this scheme. ⌘U is a visible no-op rather than a silent
+      "Test Succeeded" with zero tests.
+   -->
    <TestAction
       buildConfiguration = "Debug"
-      selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
-      selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES">
    </TestAction>
    <LaunchAction
