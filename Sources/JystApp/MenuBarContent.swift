@@ -1,7 +1,7 @@
-// SwiftUI popover for the menu-bar window. All SPEC §10.5 Idle rows
-// render here; which rows are enabled and what the primary row says
-// depends on `RecordingCoordinator.state`. Copy consent notice and
-// Settings… remain disabled stubs until their respective PRs.
+// SwiftUI popover for the menu-bar window. All SPEC §10.5 rows render
+// here; which rows are enabled and what the primary row says depends
+// on `RecordingCoordinator.state`. Copy consent notice and Settings…
+// remain disabled stubs until their respective PRs.
 
 import JystAudio
 import JystCore
@@ -11,6 +11,7 @@ struct MenuBarContent: View {
     @Environment(RecordingCoordinator.self) private var coordinator
 
     var body: some View {
+        @Bindable var binding = coordinator
         VStack(alignment: .leading, spacing: 12) {
             StateHeader(state: coordinator.state)
 
@@ -18,7 +19,12 @@ struct MenuBarContent: View {
                 state: coordinator.state,
                 onTap: { coordinator.tapPrimary() },
                 onOpenSettings: { coordinator.openMicrophoneSettings() },
-                onDismiss: { coordinator.dismissError() }
+                onDismiss: { coordinator.dismissError() },
+                onDownloadModel: { coordinator.tapDownloadSpeechModel() },
+                onDismissModelPrompt: { coordinator.tapDismissSpeechModelPrompt() },
+                onCancelTranscription: { coordinator.tapCancelTranscription() },
+                onOpenNote: { coordinator.openSavedNote() },
+                onRevealNote: { coordinator.revealSavedNoteInFinder() }
             )
 
             Divider()
@@ -43,8 +49,27 @@ struct MenuBarContent: View {
             }
         }
         .padding(16)
-        .frame(width: 280, alignment: .leading)
+        .frame(width: 320, alignment: .leading)
         .onAppear { coordinator.popoverDidAppear() }
+        .confirmationDialog(
+            "Discard this recording?",
+            isPresented: Binding(
+                get: { binding.showsDiscardConfirmation },
+                set: { newValue in
+                    if !newValue { coordinator.dismissDiscardConfirmation() }
+                }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Discard", role: .destructive) {
+                coordinator.confirmDiscardRecording()
+            }
+            Button("Keep transcribing", role: .cancel) {
+                coordinator.dismissDiscardConfirmation()
+            }
+        } message: {
+            Text("The audio will be deleted and no note will be saved.")
+        }
     }
 }
 
@@ -101,6 +126,56 @@ private struct StateHeader: View {
                 Text("Stopping…")
                     .font(.subheadline)
             }
+        case .speechModelNeeded(_, let bytes):
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Waiting for the speech model")
+                    .font(.headline)
+                Text(
+                    "Your recording is saved. Download the speech model "
+                        + "(\(formatMegabytes(bytes))) to turn it into a note."
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        case .downloadingModel(_, let progress):
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Downloading speech model")
+                    .font(.headline)
+                ProgressView(value: progress)
+                Text("\(Int((progress * 100).rounded()))%")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        case .transcribing:
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Transcribing")
+                    .font(.headline)
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Both lanes are being transcribed on this Mac.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        case .noteSaved(let url):
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Note saved")
+                    .font(.headline)
+                Text(url.lastPathComponent)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(url.deletingLastPathComponent().path)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .nothingRecorded:
+            Text("Nothing recorded")
+                .font(.headline)
         case .error(let message):
             VStack(alignment: .leading, spacing: 4) {
                 Text("Something went wrong")
@@ -119,10 +194,15 @@ private struct PrimaryActionButton: View {
     let onTap: () -> Void
     let onOpenSettings: () -> Void
     let onDismiss: () -> Void
+    let onDownloadModel: () -> Void
+    let onDismissModelPrompt: () -> Void
+    let onCancelTranscription: () -> Void
+    let onOpenNote: () -> Void
+    let onRevealNote: () -> Void
 
     var body: some View {
         switch state {
-        case .idle:
+        case .idle, .nothingRecorded:
             Button("Start recording", action: onTap)
                 .buttonStyle(.borderedProminent)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -138,7 +218,24 @@ private struct PrimaryActionButton: View {
         case .error:
             Button("Dismiss", action: onDismiss)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        case .requestingPermission, .startingUp, .stopping:
+        case .speechModelNeeded:
+            HStack {
+                Button("Download", action: onDownloadModel)
+                    .buttonStyle(.borderedProminent)
+                Button("Not now", action: onDismissModelPrompt)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .transcribing:
+            Button("Cancel", action: onCancelTranscription)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .noteSaved:
+            HStack {
+                Button("Open note", action: onOpenNote)
+                    .buttonStyle(.borderedProminent)
+                Button("Show in Finder", action: onRevealNote)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .requestingPermission, .startingUp, .stopping, .downloadingModel:
             EmptyView()
         }
     }
@@ -155,4 +252,10 @@ func formatElapsed(_ seconds: TimeInterval) -> String {
     if h >= 10 { return String(format: "%02d:%02d:%02d", h, m, s) }
     if h >= 1 { return String(format: "%d:%02d:%02d", h, m, s) }
     return String(format: "%02d:%02d", m, s)
+}
+
+/// Rounded to the nearest 10 MB per SPEC §10.10.
+private func formatMegabytes(_ bytes: Int64) -> String {
+    let mb = (Double(bytes) / 1_000_000 / 10).rounded() * 10
+    return "\(Int(mb)) MB"
 }
