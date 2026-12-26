@@ -27,6 +27,7 @@ final class RecordingCoordinator {
         case stopping
         case speechModelNeeded(session: Session, approximateBytes: Int64)
         case downloadingModel(session: Session, progress: Double)
+        case downloadPaused(session: Session)
         case transcribing(session: Session)
         case noteSaved(noteURL: URL)
         case nothingRecorded
@@ -59,7 +60,8 @@ final class RecordingCoordinator {
         case .error:
             state = .idle
         case .requestingPermission, .startingUp, .stopping,
-            .speechModelNeeded, .downloadingModel, .transcribing:
+            .speechModelNeeded, .downloadingModel, .downloadPaused,
+            .transcribing:
             break
         }
     }
@@ -87,7 +89,16 @@ final class RecordingCoordinator {
     }
 
     func dismissError() {
+        transcribeTask?.cancel()
+        transcribeTask = nil
         state = .idle
+    }
+
+    /// User clicked Try again from the Download-paused state.
+    func tapRetryDownload() {
+        guard case .downloadPaused(let session) = state else { return }
+        state = .downloadingModel(session: session, progress: 0)
+        transcribeTask = Task { await runDownloadThenTranscribe(session: session) }
     }
 
     // MARK: - Speech-model-needed actions
@@ -221,17 +232,38 @@ final class RecordingCoordinator {
     }
 
     private func runDownloadThenTranscribe(session: Session) async {
+        // FluidAudio can fire many progress ticks per second. Funnel
+        // them through one AsyncStream so the main actor receives
+        // one serialized update loop instead of thousands of tiny
+        // Tasks, and snap to monotonic fractions so a late-delivered
+        // callback cannot push the bar backward.
+        let (stream, continuation) = AsyncStream<Double>.makeStream(
+            of: Double.self, bufferingPolicy: .bufferingNewest(1))
+
+        let drain = Task { @MainActor [weak self] in
+            var lastFraction: Double = 0
+            for await fraction in stream {
+                guard let self, case .downloadingModel = self.state else { return }
+                let clamped = max(lastFraction, min(1.0, fraction))
+                lastFraction = clamped
+                self.state = .downloadingModel(session: session, progress: clamped)
+            }
+        }
+
         do {
-            _ = try await speechModel.prepare(onProgress: { [weak self] fraction in
-                Task { @MainActor [weak self] in
-                    guard let self, case .downloadingModel = self.state else { return }
-                    self.state = .downloadingModel(session: session, progress: fraction)
-                }
-            })
+            _ = try await speechModel.downloadAndLoad(
+                onProgress: { fraction in
+                    continuation.yield(fraction)
+                })
         } catch {
-            state = .error(error.localizedDescription)
+            continuation.finish()
+            await drain.value
+            state = .downloadPaused(session: session)
             return
         }
+        continuation.finish()
+        await drain.value
+
         state = .transcribing(session: session)
         await runTranscribe(session: session)
     }
@@ -247,10 +279,25 @@ final class RecordingCoordinator {
             transcript = try await transcriber.transcribeLaneA(pcmFile: laneAURL)
         } catch is CancellationError {
             return  // state was already updated by confirmDiscardRecording
+        } catch SpeechModel.Error.cacheMissing {
+            // Rare race: the cache went away between isDownloaded()
+            // and transcribeLaneA(). Fall back to the download prompt.
+            state = .speechModelNeeded(
+                session: session,
+                approximateBytes: SpeechModel.approximateDownloadBytes
+            )
+            return
         } catch {
             state = .error(error.localizedDescription)
             return
         }
+
+        // If the user clicked Discard between transcribeLaneA
+        // returning and the write below, confirmDiscardRecording has
+        // already set state to .idle and removed session.directory.
+        // Honor that and skip the note entirely.
+        guard case .transcribing = state else { return }
+        if Task.isCancelled { return }
 
         if transcript.isEmpty {
             // SPEC §6.3: no-speech captures are discarded immediately.
@@ -259,12 +306,23 @@ final class RecordingCoordinator {
             return
         }
 
+        let note: NoteWriter.Note
         do {
-            let note = try writeMarkdownNote(for: session, transcript: transcript)
-            state = .noteSaved(noteURL: note.url)
+            note = try writeMarkdownNote(for: session, transcript: transcript)
         } catch {
             state = .error(error.localizedDescription)
+            return
         }
+
+        // Race window: discard could land in the sub-millisecond gap
+        // between createFile returning and this assignment. If so,
+        // remove the just-created note so the user does not see a
+        // ghost file in ~/Documents/Jyst/.
+        guard case .transcribing = state else {
+            try? FileManager.default.removeItem(at: note.url)
+            return
+        }
+        state = .noteSaved(noteURL: note.url)
     }
 
     private func writeMarkdownNote(
@@ -308,9 +366,11 @@ final class RecordingCoordinator {
     }
 
     private static func formattedTime(_ date: Date) -> String {
+        // SPEC §9.3 example heading is "Zoom - 2026-12-24 10-00"
+        // (filename-shape time), so {MEETING_TIME} uses HH-mm.
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm"
+        formatter.dateFormat = "HH-mm"
         return formatter.string(from: date)
     }
 

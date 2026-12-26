@@ -5,6 +5,7 @@
 
 import JystAudio
 import JystCore
+import JystTranscription
 import SwiftUI
 
 struct MenuBarContent: View {
@@ -22,6 +23,7 @@ struct MenuBarContent: View {
                 onDismiss: { coordinator.dismissError() },
                 onDownloadModel: { coordinator.tapDownloadSpeechModel() },
                 onDismissModelPrompt: { coordinator.tapDismissSpeechModelPrompt() },
+                onRetryDownload: { coordinator.tapRetryDownload() },
                 onCancelTranscription: { coordinator.tapCancelTranscription() },
                 onOpenNote: { coordinator.openSavedNote() },
                 onRevealNote: { coordinator.revealSavedNoteInFinder() }
@@ -143,10 +145,25 @@ private struct StateHeader: View {
                 Text("Downloading speech model")
                     .font(.headline)
                 ProgressView(value: progress)
-                Text("\(Int((progress * 100).rounded()))%")
-                    .font(.caption)
+                Text(
+                    formatDownloadProgress(
+                        fraction: progress,
+                        totalBytes: JystTranscription.SpeechModel.approximateDownloadBytes
+                    )
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            }
+        case .downloadPaused:
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Download paused")
+                    .font(.headline)
+                // SPEC §10.10 locks this copy.
+                Text("Download paused. Check your internet connection.")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
             }
         case .transcribing:
             VStack(alignment: .leading, spacing: 6) {
@@ -196,6 +213,7 @@ private struct PrimaryActionButton: View {
     let onDismiss: () -> Void
     let onDownloadModel: () -> Void
     let onDismissModelPrompt: () -> Void
+    let onRetryDownload: () -> Void
     let onCancelTranscription: () -> Void
     let onOpenNote: () -> Void
     let onRevealNote: () -> Void
@@ -225,6 +243,10 @@ private struct PrimaryActionButton: View {
                 Button("Not now", action: onDismissModelPrompt)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        case .downloadPaused:
+            Button("Try again", action: onRetryDownload)
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .transcribing:
             Button("Cancel", action: onCancelTranscription)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -258,4 +280,12 @@ func formatElapsed(_ seconds: TimeInterval) -> String {
 private func formatMegabytes(_ bytes: Int64) -> String {
     let mb = (Double(bytes) / 1_000_000 / 10).rounded() * 10
     return "\(Int(mb)) MB"
+}
+
+/// SPEC §10.10: "Show real progress in MB … size always shown".
+/// Renders e.g. `"270 MB of 630 MB"`.
+private func formatDownloadProgress(fraction: Double, totalBytes: Int64) -> String {
+    let totalMB = Int((Double(totalBytes) / 1_000_000).rounded())
+    let downloadedMB = Int((Double(totalBytes) * fraction / 1_000_000).rounded())
+    return "\(downloadedMB) MB of \(totalMB) MB"
 }

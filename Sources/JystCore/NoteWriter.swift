@@ -145,19 +145,26 @@ public struct NoteWriter: Sendable {
     }
 
     private static func yamlScalar(_ raw: String) -> String {
-        // Quote when the value contains anything that breaks YAML flow
-        // style or would be parsed as a non-string literal. Doubling `"`
-        // inside the quoted value is enough because we do not escape
-        // backslashes (SPEC §9.2 keeps frontmatter to simple scalars).
+        // Emit a YAML double-quoted scalar when the value would break
+        // flow style or be parsed as a non-string literal. Inside a
+        // double-quoted scalar `\` starts an escape sequence, so a
+        // literal `\` must become `\\` before `"` becomes `\"` — do
+        // the backslash substitution first so the second pass does
+        // not re-escape it. SPEC §9.2 keeps frontmatter to simple
+        // scalars; this is defense against future free-form values.
         let needsQuoting =
             raw.isEmpty
             || raw.contains(":") || raw.contains("#") || raw.contains(",")
             || raw.contains("'") || raw.contains("\"") || raw.contains("[")
             || raw.contains("]") || raw.contains("{") || raw.contains("}")
+            || raw.contains("\\")
             || raw.first?.isWhitespace == true
             || raw.last?.isWhitespace == true
         if needsQuoting {
-            let escaped = raw.replacingOccurrences(of: "\"", with: "\\\"")
+            let escaped =
+                raw
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
             return "\"\(escaped)\""
         }
         return raw

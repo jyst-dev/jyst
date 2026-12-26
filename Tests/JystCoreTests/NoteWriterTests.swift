@@ -83,6 +83,22 @@ private func makeFrontMatter(app: String = "Zoom", at date: Date = Date()) -> No
     #expect(contents.contains("## Transcript"))
 }
 
+@Test func backslashInFrontMatterValueIsEscapedForDoubleQuotedYAML() throws {
+    let writer = NoteWriter(notesDirectory: makeTempDir())
+    let fm = NoteWriter.FrontMatter(
+        date: Date(),
+        durationMinutes: 1,
+        app: "Zoom\\test",
+        speakers: ["You"],
+        language: nil
+    )
+    let note = try writer.write(frontMatter: fm, body: "body")
+    let contents = try String(contentsOf: note.url)
+    // Backslash is doubled before the surrounding quotes are added, so
+    // YAML parsers see "Zoom\\test" and read back the literal.
+    #expect(contents.contains("app: \"Zoom\\\\test\""))
+}
+
 @Test func unsafeAppNameIsSanitizedInFilenameAndQuotedInFrontMatter() throws {
     let writer = NoteWriter(notesDirectory: makeTempDir())
     let fm = NoteWriter.FrontMatter(

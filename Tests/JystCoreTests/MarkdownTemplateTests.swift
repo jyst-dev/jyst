@@ -8,7 +8,7 @@ private func makeContext(
 ) -> MarkdownTemplate.Context {
     MarkdownTemplate.Context(
         meetingDate: "2026-12-24",
-        meetingTime: "10:00",
+        meetingTime: "10-00",
         durationMinutes: 42,
         app: app,
         language: "en",
@@ -18,8 +18,9 @@ private func makeContext(
 }
 
 @Test func defaultTemplateMatchesSpecSection93Shape() {
+    // SPEC §9.3 example heading: "Zoom - 2026-12-24 10-00".
     let rendered = MarkdownTemplate.default.render(makeContext())
-    #expect(rendered.contains("# Zoom - 2026-12-24 10:00"))
+    #expect(rendered.contains("# Zoom - 2026-12-24 10-00"))
     #expect(rendered.contains("## Transcript"))
     #expect(rendered.contains("transcript body"))
 }
@@ -31,7 +32,7 @@ private func makeContext(
             """
     )
     let rendered = template.render(makeContext())
-    #expect(rendered == "Zoom|2026-12-24|10:00|42|en|You, Speaker 1|transcript body")
+    #expect(rendered == "Zoom|2026-12-24|10-00|42|en|You, Speaker 1|transcript body")
 }
 
 @Test func unknownPlaceholdersAreLeftIntact() {

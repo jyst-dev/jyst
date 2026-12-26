@@ -23,7 +23,12 @@ public actor Transcriber {
     /// length (see `TranscriptGrouper`). Every segment carries the
     /// `.you` speaker (SPEC §7 — Lane A is always You).
     public func transcribeLaneA(pcmFile: URL) async throws -> Transcript {
-        let manager = try await model.prepare()
+        // Load from cache only. The coordinator checks
+        // `SpeechModel.isDownloaded()` before entering this path, so
+        // falling through to a silent 630 MB download here would
+        // hang the Transcribing spinner. Surfacing `cacheMissing`
+        // lets the caller resurface the Speech-model-needed state.
+        let manager = try await model.loadCached()
         let samples = try PCMLoader.loadInt16LE(from: pcmFile)
 
         var state: TdtDecoderState

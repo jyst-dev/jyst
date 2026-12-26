@@ -25,9 +25,12 @@ public enum PCMLoader {
             throw Error.oddByteCount(path: url.path)
         }
         let sampleCount = data.count / 2
+        // Data.withUnsafeBytes on a zero-byte buffer returns a nil
+        // baseAddress, so short-circuit before entering the closure.
+        guard sampleCount > 0 else { return [] }
         var floats = [Float](repeating: 0, count: sampleCount)
         data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-            let base = raw.bindMemory(to: Int16.self).baseAddress!
+            guard let base = raw.bindMemory(to: Int16.self).baseAddress else { return }
             for i in 0..<sampleCount {
                 let little = base[i]
                 let host = Int16(littleEndian: little)

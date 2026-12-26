@@ -29,6 +29,15 @@ private func makeTempURL() -> URL {
     #expect(floats[3] == 0)
 }
 
+@Test func zeroByteFileDoesNotTrap() throws {
+    // Regression: Data.withUnsafeBytes on a zero-byte buffer returns
+    // nil for baseAddress; the earlier force-unwrap would trap.
+    let url = makeTempURL()
+    defer { try? FileManager.default.removeItem(at: url) }
+    try Data().write(to: url)
+    #expect(try PCMLoader.loadInt16LE(from: url) == [])
+}
+
 @Test func emptyFileProducesEmptySamples() throws {
     let url = makeTempURL()
     defer { try? FileManager.default.removeItem(at: url) }
