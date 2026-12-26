@@ -30,9 +30,28 @@ let package = Package(
     products: [
         .library(name: "JystAudio", targets: ["JystAudio"]),
         .library(name: "JystCore", targets: ["JystCore"]),
+        .library(name: "JystTranscription", targets: ["JystTranscription"]),
     ],
     dependencies: [
-        .package(name: "AudioTapLib", path: "Packages/AudioTap")
+        .package(name: "AudioTapLib", path: "Packages/AudioTap"),
+        // v0.1.0 ships ASR-only. Opt out of every FluidAudio 0.17.7
+        // default trait:
+        //   - NemoTextProcessing — ~8 MB Rust staticlib for TTS/ITN
+        //   - TTS — Kokoro / PocketTTS / LuxTTS and their G2P bundles
+        //   - Diarizer — Sortformer, which SPEC §7 scopes to Lane B
+        //     and a later PR will re-enable this trait for.
+        // All JystTranscription unit-tests live in JystCoreTests on
+        // purpose: @testable import JystTranscription into a test
+        // target pulls `TextNormalizer.addRule` (which still binds
+        // the trait-gated Rust symbols even with the trait off) into
+        // the test executable's reachability set and the link fails.
+        // JystCore has no FluidAudio import so its test target is
+        // untouched.
+        .package(
+            url: "https://github.com/FluidInference/FluidAudio.git",
+            from: "0.17.7",
+            traits: []
+        ),
     ],
     targets: [
         .target(
@@ -45,6 +64,14 @@ let package = Package(
         .target(
             name: "JystCore",
             dependencies: ["JystAudio"],
+            swiftSettings: swiftSettings
+        ),
+        .target(
+            name: "JystTranscription",
+            dependencies: [
+                "JystCore",
+                .product(name: "FluidAudio", package: "FluidAudio"),
+            ],
             swiftSettings: swiftSettings
         ),
         .testTarget(

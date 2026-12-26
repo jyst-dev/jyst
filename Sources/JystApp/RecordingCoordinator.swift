@@ -1,14 +1,17 @@
 // Orchestrates one Lane A manual recording from the user's perspective:
 // click Start → mic permission (if needed) → write PCM to disk → click
-// Stop → finalize the session.json sidecar → back to Idle. The audio
-// pipeline lives in JystAudio; the filesystem layout lives in JystCore;
-// this class is the SwiftUI-facing glue and is the single source of
-// truth for the popover and tray label.
+// Stop → finalize the session.json sidecar → transcribe (downloading
+// the speech model first if needed) → write a Markdown note → Note
+// saved. The audio pipeline lives in JystAudio; the filesystem layout
+// and transcription pipeline live in JystCore / JystTranscription; this
+// class is the SwiftUI-facing glue and the single source of truth for
+// the popover and tray label.
 
 import AppKit
 import Foundation
 import JystAudio
 import JystCore
+import JystTranscription
 import Observation
 import SwiftUI
 
@@ -22,27 +25,33 @@ final class RecordingCoordinator {
         case startingUp
         case recording(startedAt: Date, elapsed: TimeInterval)
         case stopping
+        case speechModelNeeded(session: Session, approximateBytes: Int64)
+        case downloadingModel(session: Session, progress: Double)
+        case downloadPaused(session: Session)
+        case transcribing(session: Session)
+        case noteSaved(noteURL: URL)
+        case nothingRecorded
         case error(String)
     }
 
     private(set) var state: UIState = .idle
+    private(set) var showsDiscardConfirmation: Bool = false
 
     private var recorder: MicRecorder?
     private var session: Session?
     private var tickerTask: Task<Void, Never>?
+    private var transcribeTask: Task<Void, Never>?
+    private let speechModel = SpeechModel()
 
-    /// User clicked the primary action button. State transitions happen
-    /// synchronously here so a second rapid click sees the in-progress
-    /// state and is ignored — a Task-scheduled flip is not fast enough
-    /// to debounce a double-click.
+    /// User clicked the primary action button. State transitions
+    /// happen synchronously so a second rapid click lands on the
+    /// in-progress state and is ignored.
     func tapPrimary() {
         switch state {
-        case .idle:
+        case .idle, .noteSaved, .nothingRecorded:
             state = .requestingPermission
             Task { await runStartFlow() }
         case .permissionDenied:
-            // User came back from Settings and clicked again — retry the
-            // full flow, which also re-queries current permission.
             state = .requestingPermission
             Task { await runStartFlow() }
         case .recording:
@@ -50,8 +59,9 @@ final class RecordingCoordinator {
             Task { await runStopFlow() }
         case .error:
             state = .idle
-        case .requestingPermission, .startingUp, .stopping:
-            // Operation in progress; ignore.
+        case .requestingPermission, .startingUp, .stopping,
+            .speechModelNeeded, .downloadingModel, .downloadPaused,
+            .transcribing:
             break
         }
     }
@@ -59,7 +69,7 @@ final class RecordingCoordinator {
     /// Called when the menu-bar popover appears. If we are parked in
     /// `.permissionDenied` but the user has flipped the Microphone
     /// toggle in System Settings while we were hidden, drop back to
-    /// Idle so the Start button is reachable without an app relaunch.
+    /// Idle so the Start button is reachable without a relaunch.
     func popoverDidAppear() {
         if case .permissionDenied = state, MicPermission.current() == .authorized {
             state = .idle
@@ -79,11 +89,71 @@ final class RecordingCoordinator {
     }
 
     func dismissError() {
+        transcribeTask?.cancel()
+        transcribeTask = nil
         state = .idle
     }
 
+    /// User clicked Try again from the Download-paused state.
+    func tapRetryDownload() {
+        guard case .downloadPaused(let session) = state else { return }
+        state = .downloadingModel(session: session, progress: 0)
+        transcribeTask = Task { await runDownloadThenTranscribe(session: session) }
+    }
+
+    // MARK: - Speech-model-needed actions
+
+    /// User clicked Download in the "Speech model needed" state.
+    func tapDownloadSpeechModel() {
+        guard case .speechModelNeeded(let session, _) = state else { return }
+        state = .downloadingModel(session: session, progress: 0)
+        transcribeTask = Task { await runDownloadThenTranscribe(session: session) }
+    }
+
+    /// User clicked Not now in the "Speech model needed" state. The
+    /// audio stays on disk per SPEC §10.5 ("comes back next time").
+    /// v0.1.0 does not yet auto-resurface it on the next launch —
+    /// tracked as a known gap.
+    func tapDismissSpeechModelPrompt() {
+        guard case .speechModelNeeded = state else { return }
+        state = .idle
+    }
+
+    // MARK: - Transcription cancel
+
+    func tapCancelTranscription() {
+        guard case .transcribing = state else { return }
+        showsDiscardConfirmation = true
+    }
+
+    func confirmDiscardRecording() {
+        showsDiscardConfirmation = false
+        guard case .transcribing(let session) = state else { return }
+        transcribeTask?.cancel()
+        transcribeTask = nil
+        try? FileManager.default.removeItem(at: session.directory)
+        state = .idle
+    }
+
+    func dismissDiscardConfirmation() {
+        showsDiscardConfirmation = false
+    }
+
+    // MARK: - Note-saved actions
+
+    func openSavedNote() {
+        guard case .noteSaved(let url) = state else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func revealSavedNoteInFinder() {
+        guard case .noteSaved(let url) = state else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    // MARK: - Flows
+
     private func runStartFlow() async {
-        // state is already .requestingPermission from tapPrimary.
         let current = MicPermission.current()
         let permission: MicPermission =
             current == .authorized ? current : await MicPermission.request()
@@ -106,9 +176,6 @@ final class RecordingCoordinator {
             state = .recording(startedAt: startedAt, elapsed: 0)
             startTicker(from: startedAt)
         } catch {
-            // Clean up the empty session directory on failure so we do
-            // not accumulate orphans under audio/ each time Start fails
-            // (mic busy, converter unavailable, disk full, etc.).
             if let createdSession {
                 try? FileManager.default.removeItem(at: createdSession.directory)
             }
@@ -117,7 +184,6 @@ final class RecordingCoordinator {
     }
 
     private func runStopFlow() async {
-        // state is already .stopping from tapPrimary.
         tickerTask?.cancel()
         tickerTask = nil
 
@@ -125,12 +191,15 @@ final class RecordingCoordinator {
             state = .idle
             return
         }
+        session = nil
+        recorder = nil
 
+        let finished: Session
         do {
             let result = try runningRecorder.stop()
             let endedAt = Date()
             let store = try SessionStore(root: try SessionStore.defaultRoot())
-            let finished = store.stop(runningSession, endedAt: endedAt)
+            finished = store.stop(runningSession, endedAt: endedAt)
             let metadata = SessionMetadata(
                 sessionID: finished.id,
                 startedAt: finished.startedAt,
@@ -146,13 +215,163 @@ final class RecordingCoordinator {
                 )
             )
             try store.writeMetadata(metadata, for: finished)
-            state = .idle
         } catch {
             state = .error(error.localizedDescription)
+            return
         }
 
-        session = nil
-        recorder = nil
+        if SpeechModel.isDownloaded() {
+            state = .transcribing(session: finished)
+            transcribeTask = Task { await runTranscribe(session: finished) }
+        } else {
+            state = .speechModelNeeded(
+                session: finished,
+                approximateBytes: SpeechModel.approximateDownloadBytes
+            )
+        }
+    }
+
+    private func runDownloadThenTranscribe(session: Session) async {
+        // FluidAudio can fire many progress ticks per second. Funnel
+        // them through one AsyncStream so the main actor receives
+        // one serialized update loop instead of thousands of tiny
+        // Tasks, and snap to monotonic fractions so a late-delivered
+        // callback cannot push the bar backward.
+        let (stream, continuation) = AsyncStream<Double>.makeStream(
+            of: Double.self, bufferingPolicy: .bufferingNewest(1))
+
+        let drain = Task { @MainActor [weak self] in
+            var lastFraction: Double = 0
+            for await fraction in stream {
+                guard let self, case .downloadingModel = self.state else { return }
+                let clamped = max(lastFraction, min(1.0, fraction))
+                lastFraction = clamped
+                self.state = .downloadingModel(session: session, progress: clamped)
+            }
+        }
+
+        do {
+            _ = try await speechModel.downloadAndLoad(
+                onProgress: { fraction in
+                    continuation.yield(fraction)
+                })
+        } catch {
+            continuation.finish()
+            await drain.value
+            state = .downloadPaused(session: session)
+            return
+        }
+        continuation.finish()
+        await drain.value
+
+        state = .transcribing(session: session)
+        await runTranscribe(session: session)
+    }
+
+    private func runTranscribe(session: Session) async {
+        let laneAURL = session.directory.appendingPathComponent(
+            "laneA.pcm", isDirectory: false
+        )
+        let transcriber = Transcriber(model: speechModel)
+
+        let transcript: Transcript
+        do {
+            transcript = try await transcriber.transcribeLaneA(pcmFile: laneAURL)
+        } catch is CancellationError {
+            return  // state was already updated by confirmDiscardRecording
+        } catch SpeechModel.Error.cacheMissing {
+            // Rare race: the cache went away between isDownloaded()
+            // and transcribeLaneA(). Fall back to the download prompt.
+            state = .speechModelNeeded(
+                session: session,
+                approximateBytes: SpeechModel.approximateDownloadBytes
+            )
+            return
+        } catch {
+            state = .error(error.localizedDescription)
+            return
+        }
+
+        // If the user clicked Discard between transcribeLaneA
+        // returning and the write below, confirmDiscardRecording has
+        // already set state to .idle and removed session.directory.
+        // Honor that and skip the note entirely.
+        guard case .transcribing = state else { return }
+        if Task.isCancelled { return }
+
+        if transcript.isEmpty {
+            // SPEC §6.3: no-speech captures are discarded immediately.
+            try? FileManager.default.removeItem(at: session.directory)
+            state = .nothingRecorded
+            return
+        }
+
+        let note: NoteWriter.Note
+        do {
+            note = try writeMarkdownNote(for: session, transcript: transcript)
+        } catch {
+            state = .error(error.localizedDescription)
+            return
+        }
+
+        // Race window: discard could land in the sub-millisecond gap
+        // between createFile returning and this assignment. If so,
+        // remove the just-created note so the user does not see a
+        // ghost file in ~/Documents/Jyst/.
+        guard case .transcribing = state else {
+            try? FileManager.default.removeItem(at: note.url)
+            return
+        }
+        state = .noteSaved(noteURL: note.url)
+    }
+
+    private func writeMarkdownNote(
+        for session: Session, transcript: Transcript
+    ) throws -> NoteWriter.Note {
+        let notesDir = try NotesDirectory.defaultPath()
+        try NotesDirectory.ensureExists(notesDir)
+        let writer = NoteWriter(notesDirectory: notesDir)
+
+        let duration = session.duration ?? 0
+        let durationMinutes = Int((duration / 60).rounded(.up))
+
+        let speakerNames = transcript.speakers.map(\.displayName)
+        let app = "Jyst"
+
+        let frontMatter = NoteWriter.FrontMatter(
+            date: session.startedAt,
+            durationMinutes: durationMinutes,
+            app: app,
+            speakers: speakerNames,
+            language: "en"
+        )
+        let context = MarkdownTemplate.Context(
+            meetingDate: Self.formattedDate(session.startedAt),
+            meetingTime: Self.formattedTime(session.startedAt),
+            durationMinutes: durationMinutes,
+            app: app,
+            language: "en",
+            speakers: speakerNames,
+            transcript: transcript.markdownBody()
+        )
+        let body = MarkdownTemplate.default.render(context)
+        return try writer.write(frontMatter: frontMatter, body: body)
+    }
+
+    private static func formattedDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    private static func formattedTime(_ date: Date) -> String {
+        // SPEC §9.3 example heading is "Zoom - 2026-12-24 10-00"
+        // (filename-shape time), so {MEETING_TIME} uses HH-mm.
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH-mm"
+        return formatter.string(from: date)
     }
 
     private func startTicker(from startedAt: Date) {

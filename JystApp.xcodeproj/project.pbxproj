@@ -12,6 +12,7 @@
 		700000000000000000000003 /* JystAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 900000000000000000000001 /* JystAudio */; };
 		700000000000000000000004 /* JystCore in Frameworks */ = {isa = PBXBuildFile; productRef = 900000000000000000000002 /* JystCore */; };
 		700000000000000000000005 /* RecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000003 /* RecordingCoordinator.swift */; };
+		700000000000000000000006 /* JystTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = 900000000000000000000003 /* JystTranscription */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +29,7 @@
 			files = (
 				700000000000000000000003 /* JystAudio in Frameworks */,
 				700000000000000000000004 /* JystCore in Frameworks */,
+				700000000000000000000006 /* JystTranscription in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -80,6 +82,7 @@
 			packageProductDependencies = (
 				900000000000000000000001 /* JystAudio */,
 				900000000000000000000002 /* JystCore */,
+				900000000000000000000003 /* JystTranscription */,
 			);
 			productName = JystApp;
 			productReference = 300000000000000000000001 /* Jyst.app */;
@@ -343,6 +346,10 @@
 		900000000000000000000002 /* JystCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = JystCore;
+		};
+		900000000000000000000003 /* JystTranscription */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = JystTranscription;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
