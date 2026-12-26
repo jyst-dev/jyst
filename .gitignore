@@ -9,8 +9,13 @@
 # SwiftPM build output
 .build/
 
-# Xcode user-specific data
+# Xcode user-specific data — the shared scheme under
+# JystApp.xcodeproj/xcshareddata/ IS committed; only per-user Xcode
+# state (window layout, breakpoints, user schemes) is ignored. The
+# xcuserdata/ pattern matches at any depth, including the
+# <user>.xcuserdatad folders nested inside it.
 xcuserdata/
+DerivedData/
 
 # Local CodeQL scan artifacts (see CLAUDE.md "Local security scan")
 .codeql-db/

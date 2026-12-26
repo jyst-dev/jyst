@@ -76,8 +76,16 @@ bold "==> toolchain pin check (SPEC §2)"
 # Packages/. A re-vendor that silently relaxes the pins in the subpackage
 # would otherwise sneak past; the per-file "Adapted from …" header is the
 # only other signal, and it rots.
+#
+# Also checks JystApp.xcodeproj/project.pbxproj directly: the Xcode target
+# does not go through SwiftPM, so dump-package never sees SWIFT_VERSION,
+# SWIFT_STRICT_CONCURRENCY, SWIFT_TREAT_WARNINGS_AS_ERRORS,
+# MACOSX_DEPLOYMENT_TARGET, or the ARCHS=arm64 pin. We parse the pbxproj
+# instead of invoking `xcodebuild -showBuildSettings` because xcodebuild
+# adds ~2s per call and the fields we care about are set-or-not in the
+# project-level configs — a grep on the two blocks is enough.
 python3 - <<'PY'
-import json, subprocess, sys
+import json, re, subprocess, sys
 from pathlib import Path
 
 # Subpackage carve-outs: targets declared in a non-Swift language legitimately
@@ -147,6 +155,47 @@ for label, path, exempt in PACKAGES:
         continue
     for err in check(label, path, exempt):
         all_errors.append(f"[{label}] {err}")
+
+XCODE_PBXPROJ = Path("JystApp.xcodeproj/project.pbxproj")
+XCODE_CONFIGS = [
+    ("Debug", "100000000000000000000003"),
+    ("Release", "100000000000000000000004"),
+]
+XCODE_REQUIRED = {
+    "SWIFT_VERSION": "6.0",
+    "SWIFT_STRICT_CONCURRENCY": "complete",
+    "SWIFT_TREAT_WARNINGS_AS_ERRORS": "YES",
+    "MACOSX_DEPLOYMENT_TARGET": "14.2",
+    "ARCHS": "arm64",
+}
+
+if XCODE_PBXPROJ.exists():
+    text = XCODE_PBXPROJ.read_text()
+    for name, cfg_id in XCODE_CONFIGS:
+        block_match = re.search(
+            rf"{cfg_id} /\* {name} \*/ = \{{(.*?)\n\t\t\}};",
+            text,
+            re.DOTALL,
+        )
+        if block_match is None:
+            all_errors.append(
+                f"[JystApp.xcodeproj] {name} build configuration {cfg_id} not found"
+            )
+            continue
+        block = block_match.group(1)
+        for key, want in XCODE_REQUIRED.items():
+            hit = re.search(rf"\b{key} = ([^;]+);", block)
+            if hit is None:
+                all_errors.append(
+                    f"[JystApp.xcodeproj/{name}] missing {key} = {want}"
+                )
+                continue
+            got = hit.group(1).strip().strip('"')
+            if got != want:
+                all_errors.append(
+                    f"[JystApp.xcodeproj/{name}] {key} must be {want!r} "
+                    f"(got {got!r})"
+                )
 
 if all_errors:
     print(

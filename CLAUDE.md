@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository State
 
-**Scaffold landed, no feature code yet.** The SwiftPM manifest and empty `JystAudio` / `JystCore` library and test targets exist; both `swift build` and `swift test` are green. The `JystApp` Xcode target and `Packages/AudioTap/` vendored subpackage (SPEC §5) are not yet declared — they arrive with the PRs that first need them.
+**Scaffold landed, no audio code yet.** The SwiftPM manifest with `JystAudio` / `JystCore` libraries, the `Packages/AudioTap/` vendored subpackage (SPEC §5), and the thin `JystApp` Xcode target all exist. `swift build`, `swift test`, and `xcodebuild -scheme JystApp build` are all green. The tray shows an idle popover; audio capture, transcription, and the full state machine arrive with later PRs.
 
 Before proposing or writing implementation work, read:
 
@@ -37,6 +37,19 @@ git config core.hooksPath .githooks
 The hook is lint-only — it never rewrites files. CI is the authoritative gate; the hook is a convenience for catching failures locally.
 
 The macOS menu bar app (`JystApp`, bundle id `dev.jyst.Jyst`) builds through a thin Xcode target that depends on the SwiftPM package; `swift build` alone will not produce the `.app`.
+
+```bash
+open JystApp.xcodeproj                                       # work in Xcode
+xcodebuild -project JystApp.xcodeproj -scheme JystApp \
+    -configuration Debug -destination 'platform=macOS,arch=arm64' \
+    -skipPackageUpdates build                                # CLI build
+```
+
+The project references the root `Package.swift` as a local Swift package (`XCLocalSwiftPackageReference`), so Xcode and `swift build` always see the same `JystAudio` + `JystCore` sources. `Sources/JystApp/` is intentionally not declared as a SwiftPM target — compile errors there are caught by `xcodebuild`, not by `scripts/precheck.sh`. Run the Xcode build yourself after any change under `Sources/JystApp/`. `scripts/precheck.sh` also parses the project-level `JystApp.xcodeproj/project.pbxproj` build settings and enforces SPEC §2 pins there (SWIFT_VERSION, SWIFT_STRICT_CONCURRENCY, SWIFT_TREAT_WARNINGS_AS_ERRORS, MACOSX_DEPLOYMENT_TARGET, ARCHS); keep the two project-level configs (`100000000000000000000003` Debug, `100000000000000000000004` Release) as the single source of truth for these values.
+
+**Debug signing is ad-hoc.** `CODE_SIGN_IDENTITY = "-"` with `ENABLE_HARDENED_RUNTIME = YES` lets the app build and run locally without a Developer ID. Trade-off: ad-hoc signatures change every rebuild, and macOS keys TCC (Microphone, System Audio Recording) on the signing identity, so from PR 2 onward a fresh incremental build will re-prompt for permissions. Switch to a real Developer ID in the release-signing PR (SPEC §13); until then, accept the re-prompts or run the same build twice.
+
+**`project.pbxproj` object IDs are hand-rolled sequential UUIDs** (`100000000000000000000001` and up) rather than Xcode's usual 24-hex randoms. Xcode preserves these on edit, but if two branches both add a new file to `JystApp` through the Xcode UI they will each pick the next integer and conflict on the identifier lines. Workflow: add new files on one branch at a time, OR regenerate the project through Xcode once so new objects pick up random IDs.
 
 **Requirements** (for anyone actually building): Apple Silicon Mac, macOS 14.2+, Xcode 16+. The macOS 14.2 minimum is load-bearing — Core Audio Taps (`CATapDescription`, `AudioHardwareCreateProcessTap`) are unavailable on earlier versions.
 
