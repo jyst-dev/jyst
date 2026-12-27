@@ -56,6 +56,7 @@ struct MenuBarContent: View {
         .padding(16)
         .frame(width: 320, alignment: .leading)
         .onAppear { coordinator.popoverDidAppear() }
+        .onDisappear { coordinator.popoverDidDisappear() }
         .confirmationDialog(
             "Discard this recording?",
             isPresented: Binding(
@@ -260,11 +261,11 @@ private struct NotesButton: View {
                     Circle()
                         .fill(Color.accentColor)
                         .frame(width: 6, height: 6)
-                        .accessibilityLabel("New note")
                 }
                 Text("Notes")
             }
         }
+        .accessibilityLabel(hasUnread ? "Notes, new note" : "Notes")
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

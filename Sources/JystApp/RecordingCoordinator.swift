@@ -49,9 +49,11 @@ final class RecordingCoordinator {
     private var transcribeTask: Task<Void, Never>?
     private let speechModel = SpeechModel()
 
-    /// True once the user has been shown the sticky "Nothing recorded"
-    /// row at least once. On the next popover appearance we reset to
-    /// `.idle` so the row doesn't linger across sessions.
+    /// Set to `true` when the user leaves the popover while the state
+    /// is `.nothingRecorded` — the live-render (popover open through
+    /// the stop+transcribe flow) or the first popover appearance was
+    /// enough. The next popover appearance resets state to `.idle` so
+    /// the row doesn't linger across sessions.
     private var nothingRecordedShown: Bool = false
 
     private static let latestUnreadNoteDefaultsKey = "dev.jyst.latestUnreadNoteURL"
@@ -61,6 +63,10 @@ final class RecordingCoordinator {
             FileManager.default.fileExists(atPath: path)
         {
             self.latestUnreadNoteURL = URL(fileURLWithPath: path)
+        } else {
+            // Clean up a stale pointer so a moved/deleted note does
+            // not leave an orphaned key sitting in UserDefaults.
+            UserDefaults.standard.removeObject(forKey: Self.latestUnreadNoteDefaultsKey)
         }
     }
 
@@ -92,9 +98,10 @@ final class RecordingCoordinator {
     ///      flipped the Microphone toggle in System Settings while we
     ///      were hidden, drop back to Idle so the Start button is
     ///      reachable without a relaunch.
-    ///   2. The "Nothing recorded" row is sticky — we show it once so
-    ///      the user sees the SPEC §10.3 locked copy, then reset to
-    ///      Idle on the next popover open so it doesn't linger.
+    ///   2. The "Nothing recorded" row is sticky — once the user has
+    ///      left the popover with it visible (`popoverDidDisappear`
+    ///      sets `nothingRecordedShown`), the next appearance resets
+    ///      to Idle so the row does not linger.
     func popoverDidAppear() {
         if case .permissionDenied = state, MicPermission.current() == .authorized {
             state = .idle
@@ -102,6 +109,15 @@ final class RecordingCoordinator {
         if case .nothingRecorded = state, nothingRecordedShown {
             state = .idle
         }
+    }
+
+    /// Called when the menu-bar popover disappears. If we are parked
+    /// in `.nothingRecorded`, record that the user has seen the
+    /// notice so the next appearance can reset to Idle. This handles
+    /// both the "popover open across the stop+transcribe flow" case
+    /// and the "popover opened after the fact" case with a single
+    /// one-shot flag.
+    func popoverDidDisappear() {
         if case .nothingRecorded = state {
             nothingRecordedShown = true
         }
@@ -175,15 +191,13 @@ final class RecordingCoordinator {
     /// User clicked the Notes item in the popover. If there is an
     /// unread note, reveal it in Finder; otherwise open the notes
     /// folder. Either way, clear the unread-note indicator — the
-    /// user has been told where to look.
+    /// user has been told where to look. If the notes folder cannot
+    /// be resolved (unresolvable Documents directory, extremely rare
+    /// on macOS) we still clear the indicator but skip the open.
     func tapNotes() {
-        let notesDirectory =
-            (try? NotesDirectory.defaultPath())
-            ?? URL(fileURLWithPath: NSHomeDirectory())
-            .appendingPathComponent("Documents/Jyst", isDirectory: true)
         if let url = latestUnreadNoteURL, FileManager.default.fileExists(atPath: url.path) {
             NSWorkspace.shared.activateFileViewerSelecting([url])
-        } else {
+        } else if let notesDirectory = try? NotesDirectory.defaultPath() {
             NSWorkspace.shared.open(notesDirectory)
         }
         setLatestUnreadNoteURL(nil)
