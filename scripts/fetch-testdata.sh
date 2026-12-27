@@ -96,5 +96,6 @@ echo "Imported $count LibriSpeech clips into $CORPUS_DIR."
 echo "Run the quality harness:"
 echo "  JYST_ASR_TESTS=1 swift test --filter JystAsrQualityTests"
 echo
-echo "Baselines live in $CORPUS_DIR/baselines.json (optional)."
-echo "Default per-sample threshold: 0.20 WER."
+echo "Per-sample WER baselines are tracked in the repo at"
+echo "  Tests/JystAsrQualityTests/baselines.json"
+echo "Edit it after re-measuring on a new model/FluidAudio/hardware."

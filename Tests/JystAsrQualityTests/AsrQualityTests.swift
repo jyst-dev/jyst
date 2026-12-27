@@ -3,8 +3,8 @@
 // For each `<name>.wav` + `<name>.ref.txt` pair in the corpus
 // directory, transcribe via `JystTranscription.Transcriber` and
 // assert WER against the baseline threshold declared in
-// `baselines.json` (or a project-wide default when a sample has no
-// row).
+// `Tests/JystAsrQualityTests/baselines.json` (or a project-wide
+// default when a sample has no row).
 //
 // Gated behind the `JYST_ASR_TESTS` env var because the tests need
 // the ~630 MB Parakeet model loaded locally (SpeechModel.isDownloaded
@@ -41,7 +41,7 @@ struct AsrQualityTests {
             return
         }
 
-        let baselines = (try? BaselineFile.load(in: dir)) ?? BaselineFile.empty
+        let baselines = (try? BaselineFile.load()) ?? BaselineFile.empty
         let transcriber = Transcriber(model: SpeechModel())
         var failed: [String] = []
 
@@ -150,11 +150,17 @@ struct BaselineFile: Decodable {
         return `default` ?? Self.defaultThreshold
     }
 
-    /// Reads `<corpus>/baselines.json` if present. Returns `empty`
-    /// when the file is missing — fresh checkouts get the default
-    /// threshold without having to ship a baseline file.
-    static func load(in corpusDir: URL) throws -> BaselineFile {
-        let url = corpusDir.appendingPathComponent("baselines.json")
+    /// Reads `Tests/JystAsrQualityTests/baselines.json`, resolved
+    /// relative to this source file so the thresholds stay in the
+    /// repo (the corpus itself is git-ignored and the per-sample
+    /// numbers belong under version control, not next to downloaded
+    /// audio). Returns `empty` when the file is missing — a fresh
+    /// clone without the tracked file just gets the
+    /// `defaultThreshold` for every sample.
+    static func load() throws -> BaselineFile {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("baselines.json")
         guard FileManager.default.fileExists(atPath: url.path) else { return .empty }
         let data = try Data(contentsOf: url)
         return try JSONDecoder().decode(BaselineFile.self, from: data)

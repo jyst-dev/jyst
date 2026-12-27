@@ -403,7 +403,7 @@ JYST_ASR_TESTS=1 swift test --filter JystAsrQualityTests
 
 - Reads `<corpus>/*.wav` + `<corpus>/*.ref.txt` from `.local/testdata/corpus/` (git-ignored), or the directory named by `JYST_TESTDATA_DIR`.
 - Computes WER per sample with a Levenshtein helper (normalizes case + punctuation).
-- Baselines live in `<corpus>/baselines.json` (optional). Sample-specific thresholds override a `default`; both override a project-wide fallback of 0.20 WER.
+- Baselines live in `Tests/JystAsrQualityTests/baselines.json` — tracked in the repo so threshold changes land under code review, not next to the git-ignored audio. Sample-specific thresholds override a `default`; both override a project-wide fallback of 0.20 WER when the file is missing entirely.
 - Diarization Error Rate (DER) joins when Sortformer wiring lands; same pattern, per-sample RTTM references.
 - ROUGE-L for summarization joins when summarization lands; same pattern, `<name>.summary.ref.txt` alongside the audio.
 
