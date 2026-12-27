@@ -24,14 +24,17 @@ struct MenuBarContent: View {
                 onDownloadModel: { coordinator.tapDownloadSpeechModel() },
                 onDismissModelPrompt: { coordinator.tapDismissSpeechModelPrompt() },
                 onRetryDownload: { coordinator.tapRetryDownload() },
-                onCancelTranscription: { coordinator.tapCancelTranscription() },
-                onOpenNote: { coordinator.openSavedNote() },
-                onRevealNote: { coordinator.revealSavedNoteInFinder() }
+                onCancelTranscription: { coordinator.tapCancelTranscription() }
             )
 
             Divider()
 
             VStack(alignment: .leading, spacing: 6) {
+                NotesButton(
+                    hasUnread: coordinator.latestUnreadNoteURL != nil,
+                    onTap: { coordinator.tapNotes() }
+                )
+
                 Button("Copy consent notice") {
                 }
                 .disabled(true)
@@ -53,6 +56,7 @@ struct MenuBarContent: View {
         .padding(16)
         .frame(width: 320, alignment: .leading)
         .onAppear { coordinator.popoverDidAppear() }
+        .onDisappear { coordinator.popoverDidDisappear() }
         .confirmationDialog(
             "Discard this recording?",
             isPresented: Binding(
@@ -177,19 +181,6 @@ private struct StateHeader: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        case .noteSaved(let url):
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Note saved")
-                    .font(.headline)
-                Text(url.lastPathComponent)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(url.deletingLastPathComponent().path)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         case .nothingRecorded:
             Text("Nothing recorded")
                 .font(.headline)
@@ -215,8 +206,6 @@ private struct PrimaryActionButton: View {
     let onDismissModelPrompt: () -> Void
     let onRetryDownload: () -> Void
     let onCancelTranscription: () -> Void
-    let onOpenNote: () -> Void
-    let onRevealNote: () -> Void
 
     var body: some View {
         switch state {
@@ -250,16 +239,34 @@ private struct PrimaryActionButton: View {
         case .transcribing:
             Button("Cancel", action: onCancelTranscription)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        case .noteSaved:
-            HStack {
-                Button("Open note", action: onOpenNote)
-                    .buttonStyle(.borderedProminent)
-                Button("Show in Finder", action: onRevealNote)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
         case .requestingPermission, .startingUp, .stopping, .downloadingModel:
             EmptyView()
         }
+    }
+}
+
+/// The Notes row in the lower utility stack. A blue filled dot before
+/// the label when there's a note the user has not yet opened, else
+/// just the label. Click behavior lives in `tapNotes` on the
+/// coordinator — opens Finder selecting the unread note if present,
+/// else opens the notes folder.
+private struct NotesButton: View {
+    let hasUnread: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 6) {
+                if hasUnread {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 6, height: 6)
+                }
+                Text("Notes")
+            }
+        }
+        .accessibilityLabel(hasUnread ? "Notes, new note" : "Notes")
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

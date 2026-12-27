@@ -202,12 +202,12 @@ Sentence case for all labels. Except for the two strings locked in §10.2 and §
 | Call detected | Zoom call detected / Teams call detected | “Would you like to record this call?” | **Record**, Not now |
 | Recording | Recording Zoom / Recording Teams + elapsed time | One row per lane: name, source, live level | **Stop** |
 | Transcribing | Transcribing | Progress, “Both lanes are being transcribed on this Mac.” | None |
-| Note saved | Note saved | Filename and folder | **Open note**, Show in Finder |
-| No speech | Nothing recorded | None. The title is exact text (§10.3) | None |
+| No speech | Nothing recorded | None. The title is exact text (§10.3). Sticky for one popover view, then resets to Idle | None |
 | Speech model needed | Waiting for the speech model | “Your recording is saved. Download the speech model (`<size>`) to turn it into a note.” `<size>` is the real download size, e.g. 630 MB (§10.10). Shows progress while downloading | **Download**, Not now |
 | Setup unfinished | Finish setting up | What is still missing, in words | **Continue setup** (opens §10.10) |
 
-- **Always at the bottom:** Copy consent notice, Settings… (⌘,), Quit Jyst (⌘Q).
+- **Always at the bottom:** Notes, Copy consent notice, Settings… (⌘,), Quit Jyst (⌘Q). Notes reveals the latest unopened note in Finder (or opens `~/Documents/Jyst` when there is no unopened note); an accent-color dot before the label marks a note the user has not yet opened.
+- **On a successful transcribe,** the popover drops back to Idle. The dot on Notes is the success signal; clicking Notes reveals the new note and clears the dot.
 - **Lane rows:** `You` shows the microphone actually in use (e.g. “Built-in microphone”). With AirPods or other Bluetooth headphones as the output, that is the built-in microphone even if another one is chosen in Settings (§6.5). `Others` shows the call app (e.g. “Zoom audio”).
 - **Lane warning:** the affected row replaces its level with the amber symbol and says what is wrong in words. Denied and broken/desynced permissions get different text and link to diagnostics (§6.4). Denied can appear here when a permission is removed during a recording, or when a system audio denial is only discovered once recording starts (“Not checked yet”, §10.9).
 - **Not now on a detected call** dismisses the prompt for that call only.

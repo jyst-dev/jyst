@@ -29,7 +29,6 @@ final class RecordingCoordinator {
         case downloadingModel(session: Session, progress: Double)
         case downloadPaused(session: Session)
         case transcribing(session: Session)
-        case noteSaved(noteURL: URL)
         case nothingRecorded
         case error(String)
     }
@@ -37,18 +36,46 @@ final class RecordingCoordinator {
     private(set) var state: UIState = .idle
     private(set) var showsDiscardConfirmation: Bool = false
 
+    /// The most recent successful note that the user has not yet
+    /// opened via the Notes menu item. `nil` after they click Notes,
+    /// or when the previously-stored path no longer exists on disk.
+    /// A new successful transcribe overwrites rather than accumulates
+    /// — the dot points at the newest note, not a count.
+    private(set) var latestUnreadNoteURL: URL?
+
     private var recorder: MicRecorder?
     private var session: Session?
     private var tickerTask: Task<Void, Never>?
     private var transcribeTask: Task<Void, Never>?
     private let speechModel = SpeechModel()
 
+    /// Set to `true` when the user leaves the popover while the state
+    /// is `.nothingRecorded` — the live-render (popover open through
+    /// the stop+transcribe flow) or the first popover appearance was
+    /// enough. The next popover appearance resets state to `.idle` so
+    /// the row doesn't linger across sessions.
+    private var nothingRecordedShown: Bool = false
+
+    private static let latestUnreadNoteDefaultsKey = "dev.jyst.latestUnreadNoteURL"
+
+    init() {
+        if let path = UserDefaults.standard.string(forKey: Self.latestUnreadNoteDefaultsKey),
+            FileManager.default.fileExists(atPath: path)
+        {
+            self.latestUnreadNoteURL = URL(fileURLWithPath: path)
+        } else {
+            // Clean up a stale pointer so a moved/deleted note does
+            // not leave an orphaned key sitting in UserDefaults.
+            UserDefaults.standard.removeObject(forKey: Self.latestUnreadNoteDefaultsKey)
+        }
+    }
+
     /// User clicked the primary action button. State transitions
     /// happen synchronously so a second rapid click lands on the
     /// in-progress state and is ignored.
     func tapPrimary() {
         switch state {
-        case .idle, .noteSaved, .nothingRecorded:
+        case .idle, .nothingRecorded:
             state = .requestingPermission
             Task { await runStartFlow() }
         case .permissionDenied:
@@ -66,13 +93,33 @@ final class RecordingCoordinator {
         }
     }
 
-    /// Called when the menu-bar popover appears. If we are parked in
-    /// `.permissionDenied` but the user has flipped the Microphone
-    /// toggle in System Settings while we were hidden, drop back to
-    /// Idle so the Start button is reachable without a relaunch.
+    /// Called when the menu-bar popover appears. Two concerns:
+    ///   1. If we are parked in `.permissionDenied` but the user has
+    ///      flipped the Microphone toggle in System Settings while we
+    ///      were hidden, drop back to Idle so the Start button is
+    ///      reachable without a relaunch.
+    ///   2. The "Nothing recorded" row is sticky — once the user has
+    ///      left the popover with it visible (`popoverDidDisappear`
+    ///      sets `nothingRecordedShown`), the next appearance resets
+    ///      to Idle so the row does not linger.
     func popoverDidAppear() {
         if case .permissionDenied = state, MicPermission.current() == .authorized {
             state = .idle
+        }
+        if case .nothingRecorded = state, nothingRecordedShown {
+            state = .idle
+        }
+    }
+
+    /// Called when the menu-bar popover disappears. If we are parked
+    /// in `.nothingRecorded`, record that the user has seen the
+    /// notice so the next appearance can reset to Idle. This handles
+    /// both the "popover open across the stop+transcribe flow" case
+    /// and the "popover opened after the fact" case with a single
+    /// one-shot flag.
+    func popoverDidDisappear() {
+        if case .nothingRecorded = state {
+            nothingRecordedShown = true
         }
     }
 
@@ -139,16 +186,30 @@ final class RecordingCoordinator {
         showsDiscardConfirmation = false
     }
 
-    // MARK: - Note-saved actions
+    // MARK: - Notes menu item
 
-    func openSavedNote() {
-        guard case .noteSaved(let url) = state else { return }
-        NSWorkspace.shared.open(url)
+    /// User clicked the Notes item in the popover. If there is an
+    /// unread note, reveal it in Finder; otherwise open the notes
+    /// folder. Either way, clear the unread-note indicator — the
+    /// user has been told where to look. If the notes folder cannot
+    /// be resolved (unresolvable Documents directory, extremely rare
+    /// on macOS) we still clear the indicator but skip the open.
+    func tapNotes() {
+        if let url = latestUnreadNoteURL, FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else if let notesDirectory = try? NotesDirectory.defaultPath() {
+            NSWorkspace.shared.open(notesDirectory)
+        }
+        setLatestUnreadNoteURL(nil)
     }
 
-    func revealSavedNoteInFinder() {
-        guard case .noteSaved(let url) = state else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+    private func setLatestUnreadNoteURL(_ url: URL?) {
+        latestUnreadNoteURL = url
+        if let url {
+            UserDefaults.standard.set(url.path, forKey: Self.latestUnreadNoteDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.latestUnreadNoteDefaultsKey)
+        }
     }
 
     // MARK: - Flows
@@ -302,6 +363,7 @@ final class RecordingCoordinator {
         if transcript.isEmpty {
             // SPEC §6.3: no-speech captures are discarded immediately.
             try? FileManager.default.removeItem(at: session.directory)
+            nothingRecordedShown = false
             state = .nothingRecorded
             return
         }
@@ -322,7 +384,8 @@ final class RecordingCoordinator {
             try? FileManager.default.removeItem(at: note.url)
             return
         }
-        state = .noteSaved(noteURL: note.url)
+        setLatestUnreadNoteURL(note.url)
+        state = .idle
     }
 
     private func writeMarkdownNote(
