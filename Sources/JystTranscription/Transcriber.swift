@@ -50,22 +50,31 @@ public actor Transcriber {
         return Transcript(segments: segments)
     }
 
-    /// Converts FluidAudio's `TokenTiming` array to our local
-    /// `JystCore.WordTiming` sequence. Falls back to a single word
-    /// covering the whole transcript duration when tokens aren't
-    /// emitted, so the Markdown output still has one
+    /// Converts FluidAudio's per-token timings to our local
+    /// `JystCore.WordTiming` sequence.
+    ///
+    /// Parakeet TDT emits SentencePiece sub-word tokens (one per ~90 ms
+    /// slice), so streaming the raw `tokenTimings` into the Markdown
+    /// transcript produces split-up pieces like `Про вер ка`.
+    /// FluidAudio's own `buildWordTimings(from:)` reassembles them by
+    /// word-boundary markers (`▁` / leading space), which is what we
+    /// want. Falls back to a single word covering the whole duration
+    /// when tokens aren't emitted, so the Markdown output still has one
     /// `[00:00:00] You:` line instead of nothing.
     ///
     /// Fully qualifying `JystCore.WordTiming` disambiguates from
     /// FluidAudio's own `WordTiming` type, which is also in scope.
     static func extractWordTimings(from result: ASRResult) -> [JystCore.WordTiming] {
         if let tokens = result.tokenTimings, !tokens.isEmpty {
-            return tokens.map {
-                JystCore.WordTiming(
-                    text: $0.token,
-                    startSeconds: $0.startTime,
-                    endSeconds: $0.endTime
-                )
+            let fluidWords = buildWordTimings(from: tokens)
+            if !fluidWords.isEmpty {
+                return fluidWords.map {
+                    JystCore.WordTiming(
+                        text: $0.word,
+                        startSeconds: $0.startTime,
+                        endSeconds: $0.endTime
+                    )
+                }
             }
         }
         let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
