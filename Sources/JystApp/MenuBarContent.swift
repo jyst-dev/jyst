@@ -20,6 +20,9 @@ struct MenuBarContent: View {
                 state: coordinator.state,
                 onTap: { coordinator.tapPrimary() },
                 onOpenSettings: { coordinator.openMicrophoneSettings() },
+                onOpenSystemAudioSettings: {
+                    coordinator.openSystemAudioRecordingSettings()
+                },
                 onDismiss: { coordinator.dismissError() },
                 onDownloadModel: { coordinator.tapDownloadSpeechModel() },
                 onDismissModelPrompt: { coordinator.tapDismissSpeechModelPrompt() },
@@ -105,6 +108,19 @@ private struct StateHeader: View {
                     .font(.headline)
                 Text(
                     "Jyst can only record with microphone access. "
+                        + "Open System Settings to grant it, then try again."
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        case .systemAudioRecordingDenied:
+            VStack(alignment: .leading, spacing: 4) {
+                Text("System audio access needed")
+                    .font(.headline)
+                Text(
+                    "Jyst needs System Audio Recording access to hear "
+                        + "the other side of a Zoom or Teams call. "
                         + "Open System Settings to grant it, then try again."
                 )
                 .font(.subheadline)
@@ -201,6 +217,7 @@ private struct PrimaryActionButton: View {
     let state: RecordingCoordinator.UIState
     let onTap: () -> Void
     let onOpenSettings: () -> Void
+    let onOpenSystemAudioSettings: () -> Void
     let onDismiss: () -> Void
     let onDownloadModel: () -> Void
     let onDismissModelPrompt: () -> Void
@@ -220,6 +237,10 @@ private struct PrimaryActionButton: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .permissionDenied:
             Button("Open System Settings", action: onOpenSettings)
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .systemAudioRecordingDenied:
+            Button("Open System Settings", action: onOpenSystemAudioSettings)
                 .buttonStyle(.borderedProminent)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .error:

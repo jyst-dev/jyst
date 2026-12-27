@@ -47,6 +47,10 @@ public struct SessionStore: Sendable {
         session.directory.appendingPathComponent("laneA.pcm", isDirectory: false)
     }
 
+    public func laneBURL(for session: Session) -> URL {
+        session.directory.appendingPathComponent("laneB.pcm", isDirectory: false)
+    }
+
     public func metadataURL(for session: Session) -> URL {
         session.directory.appendingPathComponent("session.json", isDirectory: false)
     }

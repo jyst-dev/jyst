@@ -50,6 +50,17 @@ public final class SystemAudioRecorder: @unchecked Sendable {
         case captureGaveUp
     }
 
+    /// On-disk format constants, mirrored from the vendored
+    /// `AppAudioCapture` resampler output. Exposed as `static let`
+    /// so the recording coordinator's sidecar-metadata writer reads
+    /// them from here rather than hardcoding — same source-of-truth
+    /// shape `MicRecorder.sampleRate` / `.channels` / `.bitDepth`
+    /// use for Lane A. Change these together with the vendored
+    /// output format (see file header).
+    public static let sampleRate: Int = 16_000
+    public static let channels: Int = 1
+    public static let bitDepth: Int = 32
+
     /// The pid being tapped. Captured for logs and for the test
     /// harness to assert against.
     public let targetPID: pid_t

@@ -73,3 +73,45 @@ import Testing
     ])
     #expect(transcript.durationSeconds == 25.5)
 }
+
+// MARK: - Transcript.merged
+
+@Test func mergedInterleavesByStartSeconds() {
+    let laneA = Transcript(segments: [
+        TranscriptSegment(startSeconds: 0, endSeconds: 2, text: "A1", speaker: .you),
+        TranscriptSegment(startSeconds: 5, endSeconds: 7, text: "A2", speaker: .you),
+    ])
+    let laneB = Transcript(segments: [
+        TranscriptSegment(startSeconds: 2, endSeconds: 4, text: "B1", speaker: .speaker(1)),
+        TranscriptSegment(startSeconds: 7, endSeconds: 9, text: "B2", speaker: .speaker(1)),
+    ])
+    let merged = Transcript.merged([laneA, laneB])
+    #expect(merged.segments.map(\.text) == ["A1", "B1", "A2", "B2"])
+}
+
+@Test func mergedIsStableForEqualStartSeconds() {
+    let laneA = Transcript(segments: [
+        TranscriptSegment(startSeconds: 5, endSeconds: 7, text: "A at 5", speaker: .you)
+    ])
+    let laneB = Transcript(segments: [
+        TranscriptSegment(
+            startSeconds: 5, endSeconds: 8, text: "B at 5", speaker: .speaker(1))
+    ])
+    // Callers pass [laneA, laneB] so a tie favors You first.
+    let merged = Transcript.merged([laneA, laneB])
+    #expect(merged.segments.map(\.text) == ["A at 5", "B at 5"])
+}
+
+@Test func mergedWithEmptyLaneReturnsOtherLane() {
+    let laneA = Transcript(segments: [
+        TranscriptSegment(startSeconds: 0, endSeconds: 2, text: "only", speaker: .you)
+    ])
+    let merged = Transcript.merged([laneA, Transcript()])
+    #expect(merged.segments.count == 1)
+    #expect(merged.segments[0].text == "only")
+}
+
+@Test func mergedOfEmptyInputIsEmpty() {
+    #expect(Transcript.merged([]).isEmpty)
+    #expect(Transcript.merged([Transcript(), Transcript()]).isEmpty)
+}

@@ -14,6 +14,12 @@ import JystCore
 import JystTranscription
 import Observation
 import SwiftUI
+import os.log
+
+private let laneBLogger = Logger(
+    subsystem: "dev.jyst.Jyst",
+    category: "RecordingCoordinator.LaneB"
+)
 
 @MainActor
 @Observable
@@ -22,6 +28,7 @@ final class RecordingCoordinator {
         case idle
         case requestingPermission
         case permissionDenied
+        case systemAudioRecordingDenied
         case startingUp
         case recording(startedAt: Date, elapsed: TimeInterval)
         case stopping
@@ -44,6 +51,7 @@ final class RecordingCoordinator {
     private(set) var latestUnreadNoteURL: URL?
 
     private var recorder: MicRecorder?
+    private var systemAudioRecorder: SystemAudioRecorder?
     private var session: Session?
     private var tickerTask: Task<Void, Never>?
     private var transcribeTask: Task<Void, Never>?
@@ -78,7 +86,7 @@ final class RecordingCoordinator {
         case .idle, .nothingRecorded:
             state = .requestingPermission
             Task { await runStartFlow() }
-        case .permissionDenied:
+        case .permissionDenied, .systemAudioRecordingDenied:
             state = .requestingPermission
             Task { await runStartFlow() }
         case .recording:
@@ -106,6 +114,14 @@ final class RecordingCoordinator {
         if case .permissionDenied = state, MicPermission.current() == .authorized {
             state = .idle
         }
+        // SAR has no pre-query API, so we can't check "was it
+        // granted while the window was closed?" here — the tap
+        // attempt in runStartFlow is what finds out. Reset to .idle
+        // optimistically so the user can click Start again without a
+        // relaunch; if SAR is still denied we re-enter this state.
+        if case .systemAudioRecordingDenied = state {
+            state = .idle
+        }
         if case .nothingRecorded = state, nothingRecordedShown {
             state = .idle
         }
@@ -128,6 +144,22 @@ final class RecordingCoordinator {
             let url = URL(
                 string:
                     "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone"
+            )
+        else {
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    func openSystemAudioRecordingSettings() {
+        // macOS 14.2+ anchor for the System Audio Recording pane in
+        // System Settings → Privacy & Security. The anchor name was
+        // added with the Core Audio Tap API in Sonoma 14.2; we
+        // require that version for the recorder anyway (SPEC §4).
+        guard
+            let url = URL(
+                string:
+                    "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AudioCapture"
             )
         else {
             return
@@ -231,8 +263,59 @@ final class RecordingCoordinator {
             createdSession = newSession
             let newRecorder = MicRecorder(outputURL: store.laneAURL(for: newSession))
             try newRecorder.start()
+
+            // Lane B is best-effort. If a native Zoom or Teams
+            // process is running we try to tap it; everything else
+            // records Lane A only. SAR denial is the one failure
+            // mode we surface to the UI — the user needs to grant
+            // the permission in Settings; every other tap failure
+            // falls back to Lane A so one broken call client does
+            // not cost the user their mic recording.
+            var laneBRecorder: SystemAudioRecorder?
+            if let targetPID = CallTargetDetector.current() {
+                let candidate = SystemAudioRecorder(
+                    targetPID: targetPID,
+                    outputURL: store.laneBURL(for: newSession)
+                )
+                // Wire give-up callbacks before start() so a
+                // same-tick failure is observed. No UI surface yet
+                // (TCC-health row lands in Phase 2c); for now the
+                // log breadcrumb is how a bug report can tell a
+                // mid-session Lane B drop from a never-started one.
+                candidate.onGiveUp = {
+                    laneBLogger.error(
+                        "Lane B capture abandoned: restart budget exhausted (pid=\(targetPID, privacy: .public))"
+                    )
+                }
+                candidate.onSilentTrackWatchdogGaveUp = {
+                    laneBLogger.error(
+                        "Lane B silent-track watchdog gave up (pid=\(targetPID, privacy: .public))"
+                    )
+                }
+                do {
+                    try candidate.start()
+                    laneBRecorder = candidate
+                } catch SystemAudioRecorder.Error.systemAudioRecordingDenied {
+                    _ = try? newRecorder.stop()
+                    try? FileManager.default.removeItem(at: newSession.directory)
+                    state = .systemAudioRecordingDenied
+                    return
+                } catch {
+                    // Keep Lane A; Lane B stays nil. The session
+                    // ends up as Lane A only, same shape as "no
+                    // call client running". Future TCC-health work
+                    // will surface this as a diagnostic in the
+                    // popover — for now log so a sysdiagnose can
+                    // tell "no call app" from "tap setup failed".
+                    laneBLogger.error(
+                        "Lane B start failed (non-denied), falling back to Lane A only: \(String(describing: error), privacy: .public)"
+                    )
+                }
+            }
+
             session = newSession
             recorder = newRecorder
+            systemAudioRecorder = laneBRecorder
             let startedAt = newSession.startedAt
             state = .recording(startedAt: startedAt, elapsed: 0)
             startTicker(from: startedAt)
@@ -252,11 +335,17 @@ final class RecordingCoordinator {
             state = .idle
             return
         }
+        let runningLaneB = systemAudioRecorder
         session = nil
         recorder = nil
+        systemAudioRecorder = nil
 
         let finished: Session
         do {
+            // Stop Lane B first — idempotent and non-throwing, so
+            // we release its file handle even if MicRecorder.stop()
+            // throws and we exit via `.error` below.
+            runningLaneB?.stop()
             let result = try runningRecorder.stop()
             let endedAt = Date()
             let store = try SessionStore(root: try SessionStore.defaultRoot())
@@ -273,7 +362,8 @@ final class RecordingCoordinator {
                     byteOrder: .littleEndian,
                     encoding: .pcmInt,
                     bytesWritten: result.bytesWritten
-                )
+                ),
+                laneB: Self.laneBMetadata(for: runningLaneB)
             )
             try store.writeMetadata(metadata, for: finished)
         } catch {
@@ -333,11 +423,38 @@ final class RecordingCoordinator {
         let laneAURL = session.directory.appendingPathComponent(
             "laneA.pcm", isDirectory: false
         )
+        let laneBURL = session.directory.appendingPathComponent(
+            "laneB.pcm", isDirectory: false
+        )
+        let hasLaneB = FileManager.default.fileExists(atPath: laneBURL.path)
         let transcriber = Transcriber(model: speechModel)
 
         let transcript: Transcript
         do {
-            transcript = try await transcriber.transcribeLaneA(pcmFile: laneAURL)
+            let laneA = try await transcriber.transcribeLaneA(pcmFile: laneAURL)
+            if hasLaneB {
+                // Lane B transcription is best-effort, matching the
+                // best-effort capture in runStartFlow — a failure
+                // here must not cost the user their You-only note.
+                // `cacheMissing` is the one exception: it means the
+                // whole model vanished, which also sinks Lane A on
+                // a second attempt, so let it propagate.
+                do {
+                    let laneB = try await transcriber.transcribeLaneB(pcmFile: laneBURL)
+                    transcript = Transcript.merged([laneA, laneB])
+                } catch SpeechModel.Error.cacheMissing {
+                    throw SpeechModel.Error.cacheMissing
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    laneBLogger.error(
+                        "Lane B transcription failed, keeping Lane A only: \(String(describing: error), privacy: .public)"
+                    )
+                    transcript = laneA
+                }
+            } else {
+                transcript = laneA
+            }
         } catch is CancellationError {
             return  // state was already updated by confirmDiscardRecording
         } catch SpeechModel.Error.cacheMissing {
@@ -419,6 +536,30 @@ final class RecordingCoordinator {
         )
         let body = MarkdownTemplate.default.render(context)
         return try writer.write(frontMatter: frontMatter, body: body)
+    }
+
+    /// Build the Lane B `LaneAudio` row from the recorder and its
+    /// output file on disk. `SystemAudioRecorder.stop()` doesn't
+    /// return a byte count (the vendored IOProc writes directly to
+    /// the fd and we don't tap the write path), so sidecar metadata
+    /// reads the final file size — correct because the vendored
+    /// `stop()` drains the write queue before returning.
+    private static func laneBMetadata(for recorder: SystemAudioRecorder?)
+        -> SessionMetadata.LaneAudio?
+    {
+        guard let recorder else { return nil }
+        let bytes =
+            (try? FileManager.default
+                .attributesOfItem(atPath: recorder.outputURL.path)[.size] as? Int) ?? 0
+        return SessionMetadata.LaneAudio(
+            path: "laneB.pcm",
+            sampleRate: SystemAudioRecorder.sampleRate,
+            channels: SystemAudioRecorder.channels,
+            bitDepth: SystemAudioRecorder.bitDepth,
+            byteOrder: .littleEndian,
+            encoding: .pcmFloat,
+            bytesWritten: bytes
+        )
     }
 
     private static func formattedDate(_ date: Date) -> String {
