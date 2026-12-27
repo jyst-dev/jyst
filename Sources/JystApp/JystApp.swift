@@ -41,15 +41,61 @@ struct JystApp: App {
 /// running `defaults delete dev.jyst.Jyst onboardingCompleted` before
 /// relaunching — see `CONTRIBUTING.md`.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var onboardingWindow: NSWindow?
     private var onboardingCoordinator: OnboardingCoordinator?
     private var activationTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The Jyst mark becomes the Dock icon during any `.regular`
+        // activation (e.g. while the Getting Started window is up).
+        // Without this the Dock would show a generic white square
+        // because the bundle ships no AppIcon.appiconset. A proper
+        // multi-size AppIcon arrives with the release-signing PR.
+        NSApplication.shared.applicationIconImage = Self.drawJystMark(size: 512)
+
         let completed =
             UserDefaults.standard.bool(forKey: OnboardingCoordinator.onboardingCompletedKey)
         if !completed { showOnboarding() }
+    }
+
+    /// Core Graphics rendering of the two-bar Jyst mark (apricot /
+    /// aqua), matching the SwiftUI `JystMark` shape used elsewhere.
+    /// Uses `NSImage(size:flipped:drawingHandler:)` so AppKit
+    /// rasterizes at the device scale on demand — a single
+    /// `lockFocus()` raster at 512 pt would blur on a Studio Display
+    /// at @2x or in large Finder/Spotlight thumbnails. The drawing
+    /// handler expresses all dimensions as fractions of the handed-in
+    /// rect so the same code renders crisp at any requested size.
+    private static func drawJystMark(size: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            // Mark takes 78% of the canvas width, two bars of 23%
+            // height each with a 9% gap between them. Corner radius
+            // matches the SwiftUI 2.5pt-of-7pt-height proportion.
+            let markWidth = rect.width * 0.78
+            let barHeight = rect.height * 0.23
+            let gap = rect.height * 0.09
+            let originX = rect.minX + (rect.width - markWidth) / 2
+            let centerY = rect.midY
+            let topBarY = centerY + gap / 2
+            let bottomBarY = centerY - gap / 2 - barHeight
+            let corner = barHeight * (2.5 / 7)
+
+            NSColor(red: 232 / 255, green: 160 / 255, blue: 138 / 255, alpha: 1).setFill()
+            NSBezierPath(
+                roundedRect: NSRect(x: originX, y: topBarY, width: markWidth, height: barHeight),
+                xRadius: corner, yRadius: corner
+            ).fill()
+
+            NSColor(red: 112 / 255, green: 199 / 255, blue: 199 / 255, alpha: 1).setFill()
+            NSBezierPath(
+                roundedRect: NSRect(
+                    x: originX, y: bottomBarY, width: markWidth, height: barHeight),
+                xRadius: corner, yRadius: corner
+            ).fill()
+
+            return true
+        }
     }
 
     private func showOnboarding() {
@@ -57,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         onboardingCoordinator = coordinator
 
         let root = OnboardingWindow(onDone: { [weak self] in
-            self?.closeOnboarding()
+            self?.onboardingWindow?.close()
         })
         .environment(coordinator)
 
@@ -69,7 +115,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.styleMask = [.titled, .closable]
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.center()
+
+        // Jyst runs as `.accessory` (menu-bar-only, LSUIElement=YES)
+        // which hides it from the Dock and Cmd+Tab. That is correct
+        // for the steady state but wrong for onboarding: after the
+        // TCC prompt closes, macOS returns focus to whichever app
+        // was active before, and the Getting Started window slips
+        // behind everything with no way back. Flip to `.regular`
+        // while the window is on screen — the Dock briefly shows a
+        // Jyst icon, Cmd+Tab works, and focus returns here after
+        // every system prompt. `windowWillClose` flips it back.
+        NSApplication.shared.setActivationPolicy(.regular)
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate()
         onboardingWindow = window
@@ -88,12 +147,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func closeOnboarding() {
+    /// NSWindowDelegate callback that fires for both programmatic
+    /// `close()` (Done path) and the red-button close. Single tear-
+    /// down site so onboarding state is always consistent.
+    func windowWillClose(_ notification: Notification) {
         activationTask?.cancel()
         activationTask = nil
         onboardingCoordinator = nil
-        onboardingWindow?.close()
+        onboardingWindow?.delegate = nil
         onboardingWindow = nil
+        NSApplication.shared.setActivationPolicy(.accessory)
         // TODO: SPEC §10.10 — after Done the popover should open
         // once so the user sees where Jyst lives. `MenuBarExtra` on
         // macOS 14 has no programmatic-open API; follow-up PR will

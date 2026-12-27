@@ -1,12 +1,15 @@
-// Drives the Getting Started window. Tracks the status of each of the
-// four SPEC §10.10 rows (Microphone, System Audio Recording, Speech
-// model, Save notes in), writes `onboardingCompleted` to UserDefaults
-// when the user clicks Done, and polls permissions on window focus so
-// a trip to System Settings is reflected without a relaunch.
+// Drives the Getting Started window. Tracks the status of each of
+// the three SPEC §10.10 rows (Microphone, Speech model, Save notes
+// in), writes `onboardingCompleted` to UserDefaults when the user
+// clicks Done, and polls permissions on window focus so a trip to
+// System Settings is reflected without a relaunch.
 //
-// System Audio Recording stays in `.notCheckedYet` by default until
-// Lane B lands with a real probe — SPEC §10.10 and §10.9 both allow
-// this state and Done is enabled while sys audio is in it.
+// System Audio Recording is NOT a Getting Started row: macOS 14.2+
+// exposes no public pre-query API for it, so an onboarding row
+// can't honestly report its status without a real Core Audio Tap
+// probe (which requires Lane B). The native prompt instead fires
+// in context on the user's first Start-recording click. SPEC §10.10
+// documents this; a dedicated row comes back when Lane B lands.
 
 import AppKit
 import Foundation
@@ -29,7 +32,6 @@ final class OnboardingCoordinator {
     }
 
     private(set) var microphone: RowStatus = .needed
-    private(set) var systemAudio: RowStatus = .notCheckedYet
     private(set) var speechModel: RowStatus = .needed
     private(set) var notesFolder: URL
 
@@ -49,20 +51,13 @@ final class OnboardingCoordinator {
     /// while the new attempt is actively running.
     private var downloadGeneration: Int = 0
 
-    /// True once the user has clicked Done. The App scene observes
-    /// this via UserDefaults to dismiss the window.
-    var isCompleted: Bool {
-        UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
-    }
-
-    /// Done is enabled when both permissions are resolved (allowed,
-    /// or in sys audio's case "Not checked yet" which SPEC §10.10
-    /// treats as permissive) and the speech model is downloaded.
-    /// The save folder is the only optional gate.
+    /// Done is enabled when Microphone is allowed and the speech
+    /// model is downloaded. System Audio Recording is prompted in
+    /// context on the first Start-recording click (SPEC §10.10) —
+    /// macOS has no public pre-query API, so it isn't a Getting
+    /// Started row today. The save folder is purely optional.
     var canFinish: Bool {
-        microphone == .allowed
-            && (systemAudio == .allowed || systemAudio == .notCheckedYet)
-            && speechModel == .allowed
+        microphone == .allowed && speechModel == .allowed
     }
 
     init(speechModel: SpeechModel = SpeechModel()) {
@@ -77,11 +72,17 @@ final class OnboardingCoordinator {
         }
         if let folder = try? NotesDirectory.configuredPath() {
             self.notesFolder = folder
+        } else if let folder = try? NotesDirectory.defaultPath() {
+            // `configuredPath` only throws if there is no user override
+            // AND Documents resolution itself failed — rare, but on an
+            // unusual Documents setup (iCloud "Desktop & Documents" on,
+            // non-standard mount) a hand-built `~/Documents/Jyst` would
+            // diverge from what `RecordingCoordinator` actually writes
+            // to. Honor the same resolver here.
+            self.notesFolder = folder
         } else {
-            // NotesDirectory.configuredPath() only throws if the
-            // user's Documents directory is unresolvable and no
-            // override is set — vanishingly rare on macOS. Fall back
-            // to the canonical path so the row still renders.
+            // Fallback of last resort: both resolvers threw. Keep the
+            // row renderable; the user will reconfigure via Choose….
             self.notesFolder = URL(fileURLWithPath: NSHomeDirectory())
                 .appendingPathComponent("Documents/Jyst", isDirectory: true)
         }
@@ -116,7 +117,6 @@ final class OnboardingCoordinator {
                 speechModel = .allowed
             }
         }
-        // System audio stays `.notCheckedYet` by design until Lane B.
     }
 
     // MARK: - Row actions
@@ -137,14 +137,6 @@ final class OnboardingCoordinator {
             // These states are not valid for the microphone row.
             break
         }
-    }
-
-    func tapSystemAudioAction() {
-        // Lane B isn't wired yet, so we can't probe. Direct the user
-        // to the Privacy pane — grants made here are effective when
-        // Lane B lands. The exact pane anchor varies across macOS
-        // versions; the fallback is the Privacy & Security root.
-        openPrivacyPane("Privacy_SystemAudioCapture")
     }
 
     func tapModelDownload() {
@@ -200,6 +192,15 @@ final class OnboardingCoordinator {
 
         downloadTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            // Safety net: whatever path we exit on — normal return,
+            // thrown CancellationError from a FluidAudio cancellation
+            // point, or any other error — the stream must close so
+            // the drain Task completes and does not leak. The two
+            // explicit `continuation.finish()` calls below drive the
+            // ordering (finish → await drain.value → write terminal
+            // state); `AsyncStream.Continuation.finish()` is
+            // idempotent, so this defer is a pure belt-and-suspenders.
+            defer { continuation.finish() }
             do {
                 _ = try await self.speechModelInstance.downloadAndLoad(onProgress: { fraction in
                     continuation.yield(fraction)

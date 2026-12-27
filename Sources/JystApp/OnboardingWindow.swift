@@ -12,13 +12,26 @@ import SwiftUI
 struct OnboardingWindow: View {
     @Environment(OnboardingCoordinator.self) private var coordinator
     let onDone: () -> Void
+    @State private var showingFinalState = false
 
     var body: some View {
+        Group {
+            if showingFinalState {
+                FinalStateView(onDismiss: onDone)
+            } else {
+                setupView
+            }
+        }
+        .padding(22)
+        .frame(width: 560)
+    }
+
+    private var setupView: some View {
         VStack(alignment: .leading, spacing: 0) {
             hero
                 .padding(.bottom, 18)
             rowsCard
-            Text("Please ensure you have permission from all participants before recording.")
+            Text("Please ensure you have permission from all participants before recording")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .padding(.top, 10)
@@ -27,8 +40,6 @@ struct OnboardingWindow: View {
             doneRow
                 .padding(.top, 12)
         }
-        .padding(22)
-        .frame(width: 480)
         .onAppear { coordinator.refresh() }
     }
 
@@ -39,7 +50,7 @@ struct OnboardingWindow: View {
                 Text("Welcome to Jyst")
                     .font(.system(size: 19, weight: .semibold))
             }
-            Text("Four quick things, then you’re set to record.")
+            Text("Three quick things, then you’re set to record.")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
         }
@@ -48,8 +59,6 @@ struct OnboardingWindow: View {
     private var rowsCard: some View {
         VStack(spacing: 0) {
             MicrophoneRow()
-            rowDivider
-            SystemAudioRow()
             rowDivider
             SpeechModelRow()
             rowDivider
@@ -77,7 +86,7 @@ struct OnboardingWindow: View {
             Spacer()
             Button("Done") {
                 coordinator.tapFinish()
-                onDone()
+                showingFinalState = true
             }
             .controlSize(.large)
             .buttonStyle(.borderedProminent)
@@ -88,7 +97,7 @@ struct OnboardingWindow: View {
 
     private var doneHint: String {
         if coordinator.canFinish { return "You’re all set." }
-        return "Allow both and download the model to continue."
+        return "Allow microphone and download the model to continue."
     }
 }
 
@@ -96,16 +105,143 @@ struct OnboardingWindow: View {
 
 /// Two-bar Jyst mark: apricot `You`, aqua `Others`, per SPEC §2.
 private struct JystMark: View {
+    var size: CGSize = CGSize(width: 30, height: 26)
+    var barCornerRadius: CGFloat = 2.5
+
     var body: some View {
-        VStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 2.5)
+        VStack(spacing: size.height * (4 / 26)) {
+            RoundedRectangle(cornerRadius: barCornerRadius)
                 .fill(Color(red: 232 / 255, green: 160 / 255, blue: 138 / 255))
-                .frame(width: 30, height: 7)
-            RoundedRectangle(cornerRadius: 2.5)
+                .frame(width: size.width, height: size.height * (7 / 26))
+            RoundedRectangle(cornerRadius: barCornerRadius)
                 .fill(Color(red: 112 / 255, green: 199 / 255, blue: 199 / 255))
-                .frame(width: 30, height: 7)
+                .frame(width: size.width, height: size.height * (7 / 26))
         }
-        .frame(width: 30, height: 26)
+        .frame(width: size.width, height: size.height)
+    }
+}
+
+// MARK: - Final state ("You're all set")
+
+/// Shown after the user clicks Done on the setup view. Confirms the
+/// success, points out where Jyst lives in the menu bar, and gives
+/// the user an explicit Got it to dismiss. No auto-close.
+private struct FinalStateView: View {
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Circle()
+                    .fill(Color(red: 52 / 255, green: 199 / 255, blue: 89 / 255))
+                    .frame(width: 50, height: 50)
+                    .shadow(
+                        color: Color(red: 52 / 255, green: 199 / 255, blue: 89 / 255, opacity: 0.3),
+                        radius: 4, y: 2)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 22, weight: .heavy))
+                    .foregroundStyle(.white)
+            }
+            .padding(.bottom, 12)
+
+            Text("You’re all set")
+                .font(.system(size: 21, weight: .semibold))
+                .padding(.bottom, 4)
+
+            Text("Jyst lives in your menu bar. Click the mark up there to record a call.")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.bottom, 20)
+
+            ZStack(alignment: .topTrailing) {
+                CalloutArrow()
+                    .offset(x: -50, y: 30)
+
+                MenuBarStripIllustration()
+                    .padding(.trailing, 12)
+            }
+            .frame(height: 120)
+            .frame(maxWidth: .infinity)
+
+            Spacer(minLength: 12)
+
+            HStack {
+                Spacer()
+                Button("Got it", action: onDismiss)
+                    .controlSize(.large)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+}
+
+/// Right-side excerpt of the macOS menu bar with the Jyst mark at
+/// the left edge of the tray cluster. Rounded on all sides so it
+/// reads as a tray excerpt, not a full menu bar.
+private struct MenuBarStripIllustration: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            JystMark(size: CGSize(width: 20, height: 17))
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(Color.accentColor.opacity(0.1))
+                )
+
+            Rectangle()
+                .fill(Color.secondary.opacity(0.2))
+                .frame(width: 1, height: 14)
+
+            Image(systemName: "mic")
+                .font(.system(size: 12))
+                .foregroundStyle(.primary)
+            Image(systemName: "wifi")
+                .font(.system(size: 12))
+                .foregroundStyle(.primary)
+            Image(systemName: "battery.100")
+                .font(.system(size: 13))
+                .foregroundStyle(.primary)
+            Text("Fri 2:14 PM")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color.secondary.opacity(0.15), lineWidth: 1)
+                )
+        )
+        .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+/// Curved callout arrow originating from lower-left and sweeping up
+/// toward the Jyst mark in the tray excerpt.
+private struct CalloutArrow: View {
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 10, y: 92))
+            path.addCurve(
+                to: CGPoint(x: 140, y: 32),
+                control1: CGPoint(x: 10, y: 60),
+                control2: CGPoint(x: 60, y: 54))
+            path.move(to: CGPoint(x: 131, y: 24))
+            path.addLine(to: CGPoint(x: 141, y: 31))
+            path.addLine(to: CGPoint(x: 136, y: 42))
+        }
+        .stroke(
+            Color.accentColor,
+            style: StrokeStyle(lineWidth: 2.25, lineCap: .round, lineJoin: .round)
+        )
+        .frame(width: 230, height: 100)
     }
 }
 
@@ -133,32 +269,6 @@ private struct MicrophoneRow: View {
             case .inProgress:
                 ProgressView().controlSize(.small).frame(minWidth: 80)
             case .notCheckedYet, .downloadingModel, .downloadPaused:
-                EmptyView()
-            }
-        }
-    }
-}
-
-private struct SystemAudioRow: View {
-    @Environment(OnboardingCoordinator.self) private var coordinator
-
-    var body: some View {
-        RowFrame(
-            icon: "speaker.wave.2",
-            title: "System Audio Recording",
-            help:
-                "Lets Jyst hear the other side of the call. Grant in System Settings — Jyst will use it when system-audio capture ships."
-        ) {
-            switch coordinator.systemAudio {
-            case .allowed:
-                allowedCheckmark
-            case .denied:
-                notAllowedActions { coordinator.tapSystemAudioAction() }
-            case .notCheckedYet, .needed:
-                Button("Open System Settings") { coordinator.tapSystemAudioAction() }
-                    .controlSize(.small)
-                    .frame(minWidth: 80)
-            case .inProgress, .downloadingModel, .downloadPaused:
                 EmptyView()
             }
         }
@@ -327,8 +437,9 @@ private var allowedCheckmark: some View {
 
 /// SPEC §10.10 locked denied-state: *"the row says 'Not allowed'
 /// with the amber symbol and the button becomes Open System
-/// Settings."* Both the Microphone and System Audio Recording rows
-/// render this composition when their status is `.denied`.
+/// Settings."* The Microphone row renders this composition when its
+/// status is `.denied`. (System Audio Recording returns as its own
+/// row when Lane B's tap probe lands — SPEC §10.10.)
 private func notAllowedActions(action: @escaping () -> Void) -> some View {
     HStack(spacing: 6) {
         HStack(spacing: 4) {
