@@ -110,6 +110,7 @@ let package = Package(
         .testTarget(
             name: "JystAsrQualityTests",
             dependencies: [
+                "JystAudio",
                 "JystCore",
                 "JystTranscription",
             ],

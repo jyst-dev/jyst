@@ -419,3 +419,9 @@ Custom corpora drop into `.local/testdata/corpus/` as `<stem>.wav` + `<stem>.ref
 ### 16.4 CI posture
 
 The quality harness is **local-only**. GitHub-hosted macOS runners cannot reliably download the model, and the corpus is deliberately git-ignored. Same posture as `scripts/precheck.sh` — the merge gate is the author's machine. External contributors re-run the harness before opening a PR; when Jyst picks up a self-hosted Mac mini runner, the quality harness moves there alongside the rest of the local gate.
+
+### 16.5 Lane B (system audio) testing caveat
+
+CATap on macOS 14.2+ requires the running binary to hold a **System Audio Recording** TCC grant. The grant is tied to the signing identity, not the user — `swift test` rebuilds `swiftpm-testing-helper` per run with an ad-hoc signature, so the automated Lane B round-trip test (`SystemAudioRoundTripTests`) usually sees a silent capture. The test detects this, exercises the full `SystemAudioRecorder` code path, and skips the WER assertion with a diagnostic print.
+
+Until the UI wiring lands (Lane B Phase 2), the real quality signal for Lane B is a manual smoke through `Jyst.app` once the user has granted SAR via the Getting Started flow (Phase 4 restores the row). The automated test still catches regressions in the capture plumbing — when a run of `JYST_ASR_TESTS=1 swift test` suddenly starts recording issues on `SystemAudioRoundTripTests`, that is a Lane B code regression; a silent-capture skip is business as usual.
