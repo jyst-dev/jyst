@@ -23,13 +23,44 @@ public actor Transcriber {
     /// length (see `TranscriptGrouper`). Every segment carries the
     /// `.you` speaker (SPEC §7 — Lane A is always You).
     public func transcribeLaneA(pcmFile: URL) async throws -> Transcript {
+        let samples = try PCMLoader.loadInt16LE(from: pcmFile)
+        return try await transcribe(samples: samples, speaker: .you)
+    }
+
+    /// Transcribes a headered audio file (WAV or anything
+    /// `AVAudioFile` can read). Resamples and down-mixes to 16 kHz
+    /// mono before handing samples to the ASR, so fixtures do not
+    /// have to be pre-conditioned.
+    ///
+    /// Used by the `jyst-headless` executable and the opt-in
+    /// ASR-quality test harness (SPEC §16). Not called by the live
+    /// recording path — that uses `transcribeLaneA(pcmFile:)` on the
+    /// headerless Int16 LE file `MicRecorder` spools.
+    ///
+    /// `speaker` defaults to `.you` because the harness's Lane A
+    /// corpus is single-speaker. Diarized Lane B gets its own entry
+    /// point once Sortformer wiring lands.
+    public func transcribeFile(
+        _ fileURL: URL, speaker: TranscriptSegment.Speaker = .you
+    ) async throws -> Transcript {
+        let samples = try WAVLoader.loadMono16kFloat32(from: fileURL)
+        return try await transcribe(samples: samples, speaker: speaker)
+    }
+
+    /// Core ASR step shared by every public entry point. Takes
+    /// 16 kHz-mono Float32 samples and returns a grouped `Transcript`.
+    /// Model-cache loading is deferred here (not at `Transcriber` init)
+    /// so the actor stays cheap to construct in test harnesses that
+    /// never actually transcribe.
+    private func transcribe(
+        samples: [Float], speaker: TranscriptSegment.Speaker
+    ) async throws -> Transcript {
         // Load from cache only. The coordinator checks
         // `SpeechModel.isDownloaded()` before entering this path, so
         // falling through to a silent 630 MB download here would
         // hang the Transcribing spinner. Surfacing `cacheMissing`
         // lets the caller resurface the Speech-model-needed state.
         let manager = try await model.loadCached()
-        let samples = try PCMLoader.loadInt16LE(from: pcmFile)
 
         var state: TdtDecoderState
         do {
@@ -46,7 +77,7 @@ public actor Transcriber {
         }
 
         let words = Self.extractWordTimings(from: result)
-        let segments = TranscriptGrouper.group(words: words, speaker: .you)
+        let segments = TranscriptGrouper.group(words: words, speaker: speaker)
         return Transcript(segments: segments)
     }
 

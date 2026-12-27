@@ -373,3 +373,49 @@ Verbatim copies, each with attribution header and `THIRD-PARTY-NOTICES.md` entry
 - [ ] Verify macOS 14.2 minimum build and run on real Apple Silicon hardware.
 - [ ] Verify end-to-end recording of a native Zoom call and a native Teams call.
 - [ ] GitHub Actions release workflow verified end-to-end: signed + notarized DMG + Homebrew cask update.
+
+## 16. Testing (Automated Quality Gates)
+
+Jyst is a transcription product; silent model-quality regressions are the failure mode most likely to ship. The automated test strategy has two tiers:
+
+- **Default tier** — pure Swift unit tests and the local `scripts/precheck.sh` (build, swift-format, CodeQL, Periphery). Runs on every revision, fast, no model required.
+- **Opt-in tier** — the ASR-quality harness. Runs the full file → ASR → Markdown pipeline on a corpus of `<name>.wav` + `<name>.ref.txt` pairs and asserts Word Error Rate ≤ baseline. Needs the ~630 MB Parakeet model and a corpus; not in `precheck.sh`.
+
+### 16.1 Headless driver
+
+A SwiftPM executable target (`jyst-headless`) exposes the transcription pipeline without AppKit, menu-bar, mic, or Core Audio Tap dependencies:
+
+```
+swift run jyst-headless --input call.wav --out out.txt [--format plain|markdown]
+```
+
+This is the exact `JystTranscription.Transcriber` the shipped app uses; only the audio-capture edge is swapped for a file reader. Shared-code regressions between the harness and the production path surface the same way.
+
+Lane B (diarized) and two-lane invocations (`--mic` + `--sys`) land alongside Lane B and Sortformer, respectively. Until then the harness is Lane A only.
+
+### 16.2 Quality harness
+
+Opt-in test target `JystAsrQualityTests`. Gated via env var:
+
+```
+JYST_ASR_TESTS=1 swift test --filter JystAsrQualityTests
+```
+
+- Reads `<corpus>/*.wav` + `<corpus>/*.ref.txt` from `.local/testdata/corpus/` (git-ignored), or the directory named by `JYST_TESTDATA_DIR`.
+- Computes WER per sample with a Levenshtein helper (normalizes case + punctuation).
+- Baselines live in `Tests/JystAsrQualityTests/baselines.json` — tracked in the repo so threshold changes land under code review, not next to the git-ignored audio. Sample-specific thresholds override a `default`; both override a project-wide fallback of 0.20 WER when the file is missing entirely.
+- Diarization Error Rate (DER) joins when Sortformer wiring lands; same pattern, per-sample RTTM references.
+- ROUGE-L for summarization joins when summarization lands; same pattern, `<name>.summary.ref.txt` alongside the audio.
+
+### 16.3 Corpus sourcing
+
+Audio files and the Parakeet model are **not** checked in. Two scripts seed the corpus:
+
+- `scripts/fixture-say.sh` — generates a deterministic TTS smoke fixture via macOS `say` + `afconvert`. Proves the harness plumbing on any clean checkout; WER on TTS is not a quality signal.
+- `scripts/fetch-testdata.sh` — pulls LibriSpeech dev-clean (CC-BY-4.0) on explicit confirmation and extracts 10 clips. User-driven; nothing downloads automatically.
+
+Custom corpora drop into `.local/testdata/corpus/` as `<stem>.wav` + `<stem>.ref.txt` pairs. The harness picks them up without configuration.
+
+### 16.4 CI posture
+
+The quality harness is **local-only**. GitHub-hosted macOS runners cannot reliably download the model, and the corpus is deliberately git-ignored. Same posture as `scripts/precheck.sh` — the merge gate is the author's machine. External contributors re-run the harness before opening a PR; when Jyst picks up a self-hosted Mac mini runner, the quality harness moves there alongside the rest of the local gate.

@@ -1,0 +1,9 @@
+{
+  "_comment_1": "Measured 2026-12-27 on Apple M2, macOS 26.7.3, FluidAudio 0.17.7, Parakeet 0.6B v3 (ANE).",
+  "_comment_2": "Default ceiling of 0.05 covers the clean-speech clips Parakeet handles perfectly; two specific clips with acoustically-ambiguous names get explicit ceilings. Re-measure whenever the model, FluidAudio version, or sample set changes.",
+  "default": 0.05,
+  "samples": {
+    "libri-1272-128104-0004": 0.09,
+    "libri-1272-128104-0009": 0.10
+  }
+}

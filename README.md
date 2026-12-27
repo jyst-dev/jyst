@@ -72,6 +72,25 @@ brew install --cask jyst-dev/tap/jyst
 
 ---
 
+## Testing
+
+Default tests (fast, pure Swift) run via:
+
+```bash
+swift test
+./scripts/precheck.sh      # build + test + lint + CodeQL + Periphery; local merge gate
+```
+
+ASR transcription quality has its own opt-in harness (SPEC §16). It needs the ~630 MB Parakeet model and a local corpus, so it is not part of `precheck`:
+
+```bash
+./scripts/fixture-say.sh                         # deterministic TTS smoke fixture
+./scripts/fetch-testdata.sh                      # pull LibriSpeech dev-clean (user-driven)
+JYST_ASR_TESTS=1 swift test --filter JystAsrQualityTests
+```
+
+The `jyst-headless` executable (`swift run jyst-headless --input call.wav --out out.txt`) drives the same pipeline without the menu bar — useful for scripting transcription or extending the harness.
+
 ## Contributing & Contact
 
 * **Website:** [jyst.dev](https://jyst.dev)
