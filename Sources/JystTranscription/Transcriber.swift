@@ -27,6 +27,18 @@ public actor Transcriber {
         return try await transcribe(samples: samples, speaker: .you)
     }
 
+    /// Transcribes the Lane B PCM file at `pcmFile`. Reads 16 kHz
+    /// mono **Float32 LE** — the format `JystAudio.SystemAudioRecorder`
+    /// writes, because the vendored `AudioTapLib.AppAudioCapture`
+    /// resampler emits Float32 (Lane A's Int16 LE comes from
+    /// `MicRecorder`'s own `AVAudioConverter`). Labels every segment
+    /// as `.speaker(1)` for now; `Speaker 1..N` diarization lands with
+    /// the Sortformer wiring PR (SPEC §7).
+    public func transcribeLaneB(pcmFile: URL) async throws -> Transcript {
+        let samples = try PCMLoader.loadFloat32LE(from: pcmFile)
+        return try await transcribe(samples: samples, speaker: .speaker(1))
+    }
+
     /// Transcribes a headered audio file (WAV or anything
     /// `AVAudioFile` can read). Resamples and down-mixes to 16 kHz
     /// mono before handing samples to the ASR, so fixtures do not
