@@ -84,6 +84,37 @@ let package = Package(
             dependencies: ["JystCore"],
             swiftSettings: swiftSettings
         ),
+        // Headless CLI for the ASR-quality test harness (SPEC §16).
+        // Drives the full file → ASR → Markdown pipeline without any
+        // menu-bar, mic, or Core Audio Tap dependency. Not part of
+        // the shipped app — exists only for local quality gating.
+        .executableTarget(
+            name: "jyst-headless",
+            dependencies: [
+                "JystCore",
+                "JystTranscription",
+            ],
+            swiftSettings: swiftSettings
+        ),
+        // Opt-in ASR-quality tests (SPEC §16). Default `swift test`
+        // skips every @Test here via `JYST_ASR_TESTS != "1"` because
+        // they need the ~630 MB Parakeet model and a local corpus
+        // that is deliberately not checked in. See
+        // `scripts/fixture-say.sh` for a deterministic TTS fixture.
+        //
+        // Regular `import JystTranscription` is required — NOT
+        // `@testable` — to keep the FluidAudio Rust-trait symbols
+        // out of the test executable's linker reachability set
+        // (same caveat as the comment on the FluidAudio dependency
+        // above).
+        .testTarget(
+            name: "JystAsrQualityTests",
+            dependencies: [
+                "JystCore",
+                "JystTranscription",
+            ],
+            swiftSettings: swiftSettings
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

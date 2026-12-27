@@ -26,6 +26,14 @@ Jyst is maintained with a strict focus on native macOS performance, simplicity, 
   ```bash
   defaults delete dev.jyst.Jyst onboardingCompleted
   ```
+* **ASR-quality harness (opt-in, SPEC §16):** the quality gate for transcription accuracy is a separate test target. It is not in `scripts/precheck.sh` — it needs the ~630 MB Parakeet model and a corpus that is deliberately git-ignored.
+  ```bash
+  ./scripts/fixture-say.sh                         # TTS smoke fixture (any mac)
+  # or
+  ./scripts/fetch-testdata.sh                      # pull LibriSpeech dev-clean (user-driven)
+  JYST_ASR_TESTS=1 swift test --filter JystAsrQualityTests
+  ```
+  The `jyst-headless` executable (`swift run jyst-headless --input call.wav --out out.txt`) drives the same pipeline directly, useful for ad-hoc transcription or for scripting the harness outside `swift test`.
 * **Release pipeline:** Builds are Developer ID–signed, notarized, and distributed through GitHub Actions, Sparkle 2 appcast, and the Homebrew cask. Never commit signing certificates, notarization credentials, or Sparkle private keys.
 
 ---
