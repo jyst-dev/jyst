@@ -292,14 +292,14 @@ Reference: [`docs/design/first-run-light.png`](design/first-run-light.png), [`do
 
 One small “Getting started” window, shown once after installation. A popover would close as soon as macOS shows a permission prompt, and a new menu bar icon is easy to miss. **Installing stays lightweight:** nothing large downloads until the user asks for it, and everything here can be changed later in Settings.
 
-- **Four rows, any order:** Microphone, System Audio Recording, Speech model, Save notes in. Each says why it is needed and shows its status.
-- **Permission prompts appear only after the user clicks Allow** on that row, never on launch. If permission was denied, the row says “Not allowed” with the amber symbol and the button becomes **Open System Settings**.
+- **Three rows, any order:** Microphone, Speech model, Save notes in. Each says why it is needed and shows its status. System Audio Recording is not a Getting Started row — macOS 14.2+ exposes no public pre-query API for it and the native prompt only fires when an app actually attempts a Core Audio Tap, so Jyst requests it in context on the user's first Start-recording click (same pattern Granola, Loopback and Audio Hijack use when they have a probe; Jyst will add a dedicated row back when Lane B's tap probe lands).
+- **Permission prompts appear only after the user clicks Allow** on that row, never on launch. If a permission was denied, the row says “Not allowed” with the amber symbol and the button becomes **Open System Settings**.
 - **The speech model downloads only after the user clicks Download** (size always shown). Show real progress in MB, and resume after an interruption or relaunch. On failure, show “Download paused. Check your internet connection.” + **Try again**. The size in the interface is the real download size, rounded to the nearest 10 MB; “630 MB” in the copy and pictures is an example, and `~630 MB` elsewhere in these docs is the approximate figure. v0.1.0 offers one model; the row leaves room for a choice of models later.
 - **Save notes in** is already set to `~/Documents/Jyst`, with **Choose…** to change it.
-- **Consent reminder card,** exact text: “Please ensure you have permission from all participants before recording”.
-- **Done** is available once both permissions are allowed. The model and folder are optional. If macOS does not report the system audio result, show “Not checked yet” (§10.9) and allow **Done** rather than leaving the user stuck.
-- **If either permission is Not allowed,** Done stays unavailable until the user allows it in System Settings. The row updates by itself when they return, and they can still close the window and finish later.
-- **After Done,** the window closes and the popover opens once, so the user sees where Jyst lives.
+- **Consent reminder,** exact text: “Please ensure you have permission from all participants before recording”. Rendered as a thin grey hint below the rows, not an alarm card.
+- **Done** is available once Microphone is allowed **and the selected speech model has finished downloading**. The save folder is optional; the speech model is a Done gate because transcription relies on it.
+- **If Microphone is Not allowed,** Done stays unavailable until the user allows it in System Settings. The row updates by itself when they return, and they can still close the window and finish later.
+- **After Done,** the window swaps in place to a brief “You’re all set” confirmation — a green check, a tray illustration showing the Jyst mark in the menu bar with a callout arrow, and a **Got it** button. No auto-close. The user dismisses with Got it or the red button, and the window closes.
 - **Closing the window early** is fine. The popover shows the Setup unfinished state (§10.5) while a permission is known to be missing.
 - No account, email, tour, or usage-data question.
 - **Build order:** this window can come after the core recording flow. Until it exists, the Setup unfinished and Speech model needed popover states (§10.5) cover the same steps, and the consent reminder must still appear once before the first recording.

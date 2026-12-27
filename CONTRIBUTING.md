@@ -22,6 +22,10 @@ Jyst is maintained with a strict focus on native macOS performance, simplicity, 
 * **Planned layout:** SwiftPM package (`JystAudio`, `JystCore`, `JystMCP`, `jyst` CLI) with a thin Xcode app target; unit tests via `swift test`.
 * **Keep dependencies minimal:** Do not introduce heavy third-party packages or background runtimes without prior approval. Record every adopted direct dependency (with verified license) in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 * **Test audio & permissions:** Any change touching `Core Audio Taps`, `AVAudioEngine`, or Keychain storage must be verified on real hardware (including AirPods/Bluetooth switching).
+* **Re-trigger the Getting Started window** during testing by resetting the first-run flag before relaunch:
+  ```bash
+  defaults delete dev.jyst.Jyst onboardingCompleted
+  ```
 * **Release pipeline:** Builds are Developer ID–signed, notarized, and distributed through GitHub Actions, Sparkle 2 appcast, and the Homebrew cask. Never commit signing certificates, notarization credentials, or Sparkle private keys.
 
 ---
