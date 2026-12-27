@@ -43,6 +43,8 @@ struct JystApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindow: NSWindow?
+    private var onboardingCoordinator: OnboardingCoordinator?
+    private var activationTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let completed =
@@ -52,6 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showOnboarding() {
         let coordinator = OnboardingCoordinator()
+        onboardingCoordinator = coordinator
+
         let root = OnboardingWindow(onDone: { [weak self] in
             self?.closeOnboarding()
         })
@@ -69,11 +73,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate()
         onboardingWindow = window
+
+        // SPEC §10.10: "The row updates by itself when they return"
+        // from System Settings. Refresh on every app activation so a
+        // permission granted while Jyst was in the background surfaces
+        // immediately — `.onAppear` alone would fire only on the first
+        // window presentation.
+        activationTask = Task { @MainActor [weak self] in
+            for await _ in NotificationCenter.default.notifications(
+                named: NSApplication.didBecomeActiveNotification)
+            {
+                self?.onboardingCoordinator?.refresh()
+            }
+        }
     }
 
     private func closeOnboarding() {
+        activationTask?.cancel()
+        activationTask = nil
+        onboardingCoordinator = nil
         onboardingWindow?.close()
         onboardingWindow = nil
+        // TODO: SPEC §10.10 — after Done the popover should open
+        // once so the user sees where Jyst lives. `MenuBarExtra` on
+        // macOS 14 has no programmatic-open API; follow-up PR will
+        // either refactor to `NSStatusItem` or route through a cross-
+        // module signal to toggle the popover's visibility here.
     }
 }
 

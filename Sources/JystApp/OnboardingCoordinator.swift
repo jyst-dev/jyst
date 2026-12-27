@@ -33,10 +33,21 @@ final class OnboardingCoordinator {
     private(set) var speechModel: RowStatus = .needed
     private(set) var notesFolder: URL
 
-    static let onboardingCompletedKey = "dev.jyst.onboardingCompleted"
+    /// Flat key matching the dev-reset command documented in
+    /// CONTRIBUTING.md: `defaults delete dev.jyst.Jyst onboardingCompleted`.
+    /// The bundle ID is the UserDefaults domain, so the key itself
+    /// must stay bare (no namespacing).
+    static let onboardingCompletedKey = "onboardingCompleted"
 
     private let speechModelInstance: SpeechModel
     private var downloadTask: Task<Void, Never>?
+
+    /// Bumped on every `startDownload`. In-flight tasks that lose
+    /// their generation race (user cancels and restarts) must not
+    /// write to `speechModel` — otherwise a stale catch block from
+    /// the previous attempt can snap the row back to `.downloadPaused`
+    /// while the new attempt is actively running.
+    private var downloadGeneration: Int = 0
 
     /// True once the user has clicked Done. The App scene observes
     /// this via UserDefaults to dismiss the window.
@@ -64,13 +75,13 @@ final class OnboardingCoordinator {
         if SpeechModel.isDownloaded() {
             self.speechModel = .allowed
         }
-        if let folder = try? NotesDirectory.defaultPath() {
+        if let folder = try? NotesDirectory.configuredPath() {
             self.notesFolder = folder
         } else {
-            // NotesDirectory.defaultPath() only throws if the user's
-            // Documents directory is unresolvable — vanishingly rare on
-            // macOS. Fall back to the canonical path so the row still
-            // renders a sensible string.
+            // NotesDirectory.configuredPath() only throws if the
+            // user's Documents directory is unresolvable and no
+            // override is set — vanishingly rare on macOS. Fall back
+            // to the canonical path so the row still renders.
             self.notesFolder = URL(fileURLWithPath: NSHomeDirectory())
                 .appendingPathComponent("Documents/Jyst", isDirectory: true)
         }
@@ -145,9 +156,13 @@ final class OnboardingCoordinator {
         }
     }
 
-    /// Called with the URL the NSOpenPanel returned.
+    /// Called with the URL the NSOpenPanel returned. Persists the
+    /// choice via `NotesDirectory.setConfiguredPath` so
+    /// `RecordingCoordinator`'s note-writing path picks it up on the
+    /// next transcribe — SPEC §9.1 default is used until then.
     func tapChooseNotesFolder(_ url: URL) {
         notesFolder = url
+        NotesDirectory.setConfiguredPath(url)
     }
 
     /// User clicked Done. Idempotent.
@@ -160,6 +175,8 @@ final class OnboardingCoordinator {
 
     private func startDownload() {
         downloadTask?.cancel()
+        downloadGeneration &+= 1
+        let generation = downloadGeneration
         speechModel = .downloadingModel(fraction: 0)
 
         // Same coalesce-progress-ticks pattern as RecordingCoordinator
@@ -172,7 +189,9 @@ final class OnboardingCoordinator {
         let drain = Task { @MainActor [weak self] in
             var lastFraction: Double = 0
             for await fraction in stream {
-                guard let self, case .downloadingModel = self.speechModel else { return }
+                guard let self, self.downloadGeneration == generation,
+                    case .downloadingModel = self.speechModel
+                else { return }
                 let clamped = max(lastFraction, min(1.0, fraction))
                 lastFraction = clamped
                 self.speechModel = .downloadingModel(fraction: clamped)
@@ -188,12 +207,16 @@ final class OnboardingCoordinator {
             } catch {
                 continuation.finish()
                 await drain.value
-                self.speechModel = .downloadPaused
+                if self.downloadGeneration == generation {
+                    self.speechModel = .downloadPaused
+                }
                 return
             }
             continuation.finish()
             await drain.value
-            self.speechModel = .allowed
+            if self.downloadGeneration == generation {
+                self.speechModel = .allowed
+            }
         }
     }
 

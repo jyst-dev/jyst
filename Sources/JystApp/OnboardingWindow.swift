@@ -6,7 +6,6 @@
 // to `OnboardingCoordinator` via `@Environment`.
 
 import AppKit
-import JystCore
 import JystTranscription
 import SwiftUI
 
@@ -125,9 +124,7 @@ private struct MicrophoneRow: View {
             case .allowed:
                 allowedCheckmark
             case .denied:
-                Button("Open System Settings") { coordinator.tapMicrophoneAction() }
-                    .controlSize(.small)
-                    .frame(minWidth: 80)
+                notAllowedActions { coordinator.tapMicrophoneAction() }
             case .needed:
                 Button("Allow") { coordinator.tapMicrophoneAction() }
                     .buttonStyle(.borderedProminent)
@@ -155,7 +152,9 @@ private struct SystemAudioRow: View {
             switch coordinator.systemAudio {
             case .allowed:
                 allowedCheckmark
-            case .denied, .notCheckedYet, .needed:
+            case .denied:
+                notAllowedActions { coordinator.tapSystemAudioAction() }
+            case .notCheckedYet, .needed:
                 Button("Open System Settings") { coordinator.tapSystemAudioAction() }
                     .controlSize(.small)
                     .frame(minWidth: 80)
@@ -324,4 +323,24 @@ private var allowedCheckmark: some View {
         .font(.system(size: 18))
         .foregroundStyle(.green)
         .frame(minWidth: 80)
+}
+
+/// SPEC §10.10 locked denied-state: *"the row says 'Not allowed'
+/// with the amber symbol and the button becomes Open System
+/// Settings."* Both the Microphone and System Audio Recording rows
+/// render this composition when their status is `.denied`.
+private func notAllowedActions(action: @escaping () -> Void) -> some View {
+    HStack(spacing: 6) {
+        HStack(spacing: 4) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(.orange)
+            Text("Not allowed")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+        }
+        Button("Open System Settings", action: action)
+            .controlSize(.small)
+            .frame(minWidth: 80)
+    }
 }

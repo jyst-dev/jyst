@@ -197,7 +197,7 @@ final class RecordingCoordinator {
     func tapNotes() {
         if let url = latestUnreadNoteURL, FileManager.default.fileExists(atPath: url.path) {
             NSWorkspace.shared.activateFileViewerSelecting([url])
-        } else if let notesDirectory = try? NotesDirectory.defaultPath() {
+        } else if let notesDirectory = try? NotesDirectory.configuredPath() {
             NSWorkspace.shared.open(notesDirectory)
         }
         setLatestUnreadNoteURL(nil)
@@ -391,7 +391,7 @@ final class RecordingCoordinator {
     private func writeMarkdownNote(
         for session: Session, transcript: Transcript
     ) throws -> NoteWriter.Note {
-        let notesDir = try NotesDirectory.defaultPath()
+        let notesDir = try NotesDirectory.configuredPath()
         try NotesDirectory.ensureExists(notesDir)
         let writer = NoteWriter(notesDirectory: notesDir)
 
