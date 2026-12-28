@@ -175,7 +175,7 @@ private struct TrayLabel: View {
 
     var body: some View {
         switch state {
-        case .recording(_, let elapsed):
+        case .recording(_, let elapsed, _):
             HStack(spacing: 4) {
                 Image(systemName: "waveform.circle")
                 Image(systemName: "circle.fill")

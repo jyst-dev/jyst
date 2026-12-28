@@ -29,8 +29,14 @@ final class RecordingCoordinator {
         case requestingPermission
         case permissionDenied
         case systemAudioRecordingDenied
+        /// SPEC §10.5 prompt row — a supported call client
+        /// (`bundleIdentifier`) is in an active call; the popover
+        /// asks "Would you like to record this call?" with Record /
+        /// Not now. Entered only from `.idle` so an in-flight
+        /// recording is never interrupted.
+        case callDetected(bundleIdentifier: String)
         case startingUp
-        case recording(startedAt: Date, elapsed: TimeInterval)
+        case recording(startedAt: Date, elapsed: TimeInterval, bundleIdentifier: String?)
         case stopping
         case speechModelNeeded(session: Session, approximateBytes: Int64)
         case downloadingModel(session: Session, progress: Double)
@@ -64,6 +70,24 @@ final class RecordingCoordinator {
     /// the row doesn't linger across sessions.
     private var nothingRecordedShown: Bool = false
 
+    // MARK: - Call detection (SPEC §6.2 / §10.5)
+
+    /// Live power-assertion monitor task, started in `init()` and
+    /// cancelled when the coordinator deinits.
+    private var callActivityTask: Task<Void, Never>?
+    /// The call instance (if any) currently surfaced to the UI or
+    /// otherwise known to be in flight. Kept so `recordDetectedCall()`
+    /// can mark it dismissed by ID if the user races it, and so a
+    /// transition to `.none` only clears UI that matches the current
+    /// instance.
+    private var activeCallInstance: CallActivityMonitor.CallActivity.Instance?
+    /// Call IDs the user has clicked "Not now" on. Entries are cleared
+    /// when the monitor reports the call has ended, so a new call
+    /// (new callID — different pid or different assertion start time)
+    /// re-prompts. SPEC §10.5: "Not now on a detected call dismisses
+    /// the prompt for that call only."
+    private var dismissedCallIDs: Set<String> = []
+
     private static let latestUnreadNoteDefaultsKey = "dev.jyst.latestUnreadNoteURL"
 
     init() {
@@ -76,6 +100,104 @@ final class RecordingCoordinator {
             // not leave an orphaned key sitting in UserDefaults.
             UserDefaults.standard.removeObject(forKey: Self.latestUnreadNoteDefaultsKey)
         }
+        startCallActivityMonitor()
+    }
+
+    /// Starts the IOPM poll loop and routes every activity change
+    /// through `handle(activity:)` on the main actor.
+    ///
+    /// No explicit `deinit` cancellation: the inner Task captures
+    /// `[weak self]`, so when the coordinator deallocates the next
+    /// yielded activity hits `guard let self else { return }` and
+    /// the `for await` loop terminates. The stream's own
+    /// `onTermination` then cancels the vendored poll task, so
+    /// nothing is left running. Swift 6 strict concurrency blocks
+    /// touching a `@MainActor` property from a nonisolated `deinit`
+    /// anyway, which rules out the usual `cancel()`-on-deinit
+    /// pattern without materially better safety.
+    private func startCallActivityMonitor() {
+        callActivityTask?.cancel()
+        callActivityTask = Task { [weak self] in
+            for await activity in CallActivityMonitor.liveStream() {
+                guard let self else { return }
+                self.handle(activity: activity)
+            }
+        }
+    }
+
+    /// State-machine edge for a monitor transition. Only acts on
+    /// `.idle` ↔ `.callDetected` edges — an in-flight recording or
+    /// transcribe is never interrupted by the monitor.
+    private func handle(activity: CallActivityMonitor.CallActivity) {
+        switch activity {
+        case .active(let instance):
+            // A direct `.active(A) → .active(B)` transition means
+            // A's call ended between polls. Drop A's dismissal
+            // entry so a never-seen `.none` edge doesn't leave A's
+            // callID in the set forever.
+            if let prev = activeCallInstance, prev.callID != instance.callID {
+                dismissedCallIDs.remove(prev.callID)
+            }
+            activeCallInstance = instance
+            // Suppress a re-prompt the user already dismissed for
+            // this specific call instance.
+            guard !dismissedCallIDs.contains(instance.callID) else { return }
+            // Only promote to the prompt from idle or from an
+            // existing prompt. Recording / stopping / transcribing
+            // all take priority per §10.5 ("A new recording always
+            // takes priority"); the end-of-flow helpers re-check
+            // `activeCallInstance` when they settle back to idle,
+            // so a call that started mid-recording still prompts
+            // once the user clicks Stop.
+            switch state {
+            case .idle, .callDetected:
+                state = .callDetected(bundleIdentifier: instance.bundleIdentifier)
+            default:
+                break
+            }
+
+        case .none:
+            // No call means no dismissals matter — clearing the
+            // whole set here, rather than only `activeCallInstance?.callID`,
+            // avoids an indefinite leak if we ever missed a prior
+            // `.none` transition (e.g. two back-to-back `.active`
+            // events with different pids).
+            activeCallInstance = nil
+            dismissedCallIDs.removeAll()
+            if case .callDetected = state {
+                state = .idle
+            }
+        }
+    }
+
+    /// User clicked **Not now** on `.callDetected`. Dismiss the
+    /// prompt for this specific call only — if the call ends and a
+    /// new one begins (new `callID`), the prompt returns.
+    func dismissDetectedCall() {
+        guard case .callDetected = state, let instance = activeCallInstance else { return }
+        dismissedCallIDs.insert(instance.callID)
+        state = .idle
+    }
+
+    /// Returns to the resting UI state at the end of a user flow
+    /// (stop, transcribe, discard, dismiss-error). If a supported
+    /// call is still active and the user has not already dismissed
+    /// it, re-enters `.callDetected` so they can start a fresh
+    /// recording for the ongoing call — the stream already yielded
+    /// that call's `.active` edge while the user was busy
+    /// recording, so it will not yield again, and a plain
+    /// `state = .idle` here would hide an active-and-undismissed
+    /// call behind the Idle row forever (§10.5 "A new recording
+    /// always takes priority" explicitly reads the other direction;
+    /// SPEC does not say to drop the prompt for the next call).
+    private func settleAfterFlow() {
+        if let instance = activeCallInstance,
+            !dismissedCallIDs.contains(instance.callID)
+        {
+            state = .callDetected(bundleIdentifier: instance.bundleIdentifier)
+        } else {
+            state = .idle
+        }
     }
 
     /// User clicked the primary action button. State transitions
@@ -85,15 +207,30 @@ final class RecordingCoordinator {
         switch state {
         case .idle, .nothingRecorded:
             state = .requestingPermission
-            Task { await runStartFlow() }
+            Task { [bundleID = activeCallInstance?.bundleIdentifier] in
+                await runStartFlow(detectedBundleID: bundleID)
+            }
+        case .callDetected:
+            // Primary button on the prompt row is **Record** —
+            // same flow as manual Start, only the UI entry point
+            // differs. Snapshot the bundle id *now* so that an
+            // `.active → .none` transition during the async
+            // permission/start handshake can't blank out the
+            // "Recording Zoom"/"Recording Teams" header.
+            state = .requestingPermission
+            Task { [bundleID = activeCallInstance?.bundleIdentifier] in
+                await runStartFlow(detectedBundleID: bundleID)
+            }
         case .permissionDenied, .systemAudioRecordingDenied:
             state = .requestingPermission
-            Task { await runStartFlow() }
+            Task { [bundleID = activeCallInstance?.bundleIdentifier] in
+                await runStartFlow(detectedBundleID: bundleID)
+            }
         case .recording:
             state = .stopping
             Task { await runStopFlow() }
         case .error:
-            state = .idle
+            settleAfterFlow()
         case .requestingPermission, .startingUp, .stopping,
             .speechModelNeeded, .downloadingModel, .downloadPaused,
             .transcribing:
@@ -112,7 +249,7 @@ final class RecordingCoordinator {
     ///      to Idle so the row does not linger.
     func popoverDidAppear() {
         if case .permissionDenied = state, MicPermission.current() == .authorized {
-            state = .idle
+            settleAfterFlow()
         }
         // SAR has no pre-query API, so we can't check "was it
         // granted while the window was closed?" here — the tap
@@ -120,10 +257,10 @@ final class RecordingCoordinator {
         // optimistically so the user can click Start again without a
         // relaunch; if SAR is still denied we re-enter this state.
         if case .systemAudioRecordingDenied = state {
-            state = .idle
+            settleAfterFlow()
         }
         if case .nothingRecorded = state, nothingRecordedShown {
-            state = .idle
+            settleAfterFlow()
         }
     }
 
@@ -170,7 +307,7 @@ final class RecordingCoordinator {
     func dismissError() {
         transcribeTask?.cancel()
         transcribeTask = nil
-        state = .idle
+        settleAfterFlow()
     }
 
     /// User clicked Try again from the Download-paused state.
@@ -195,7 +332,7 @@ final class RecordingCoordinator {
     /// tracked as a known gap.
     func tapDismissSpeechModelPrompt() {
         guard case .speechModelNeeded = state else { return }
-        state = .idle
+        settleAfterFlow()
     }
 
     // MARK: - Transcription cancel
@@ -211,7 +348,7 @@ final class RecordingCoordinator {
         transcribeTask?.cancel()
         transcribeTask = nil
         try? FileManager.default.removeItem(at: session.directory)
-        state = .idle
+        settleAfterFlow()
     }
 
     func dismissDiscardConfirmation() {
@@ -246,7 +383,14 @@ final class RecordingCoordinator {
 
     // MARK: - Flows
 
-    private func runStartFlow() async {
+    /// `detectedBundleID` is the bundle id of the call client that
+    /// was active at the moment the user clicked Record (or nil for
+    /// a manual start with no detected call). It is snapshotted by
+    /// `tapPrimary` *before* the permission + start handshake, so a
+    /// transient `.active → .none` monitor edge during the async
+    /// handshake cannot blank out the "Recording Zoom"/"Recording
+    /// Teams" header mid-flow.
+    private func runStartFlow(detectedBundleID: String? = nil) async {
         let current = MicPermission.current()
         let permission: MicPermission =
             current == .authorized ? current : await MicPermission.request()
@@ -322,8 +466,22 @@ final class RecordingCoordinator {
             recorder = newRecorder
             systemAudioRecorder = laneBRecorder
             let startedAt = newSession.startedAt
-            state = .recording(startedAt: startedAt, elapsed: 0)
-            startTicker(from: startedAt)
+            // Carry the detected bundle id into the Recording state
+            // so SPEC §10.5's "Recording Zoom" / "Recording Teams"
+            // header has the client name without a second lookup.
+            // Use the bundle id snapshotted by tapPrimary, not a
+            // fresh read of `activeCallInstance` — the monitor may
+            // have emitted `.none` during this async flow. Still
+            // nil out the header for a no-Lane-B recording: if
+            // SystemAudioRecorder failed to start, the label would
+            // mislead the user about what's being recorded.
+            let bundleID = laneBRecorder != nil ? detectedBundleID : nil
+            state = .recording(
+                startedAt: startedAt,
+                elapsed: 0,
+                bundleIdentifier: bundleID
+            )
+            startTicker(from: startedAt, bundleIdentifier: bundleID)
         } catch {
             if let createdSession {
                 try? FileManager.default.removeItem(at: createdSession.directory)
@@ -337,7 +495,7 @@ final class RecordingCoordinator {
         tickerTask = nil
 
         guard let runningSession = session, let runningRecorder = recorder else {
-            state = .idle
+            settleAfterFlow()
             return
         }
         let runningLaneB = systemAudioRecorder
@@ -507,7 +665,7 @@ final class RecordingCoordinator {
             return
         }
         setLatestUnreadNoteURL(note.url)
-        state = .idle
+        settleAfterFlow()
     }
 
     private func writeMarkdownNote(
@@ -604,7 +762,7 @@ final class RecordingCoordinator {
         return formatter.string(from: date)
     }
 
-    private func startTicker(from startedAt: Date) {
+    private func startTicker(from startedAt: Date, bundleIdentifier: String?) {
         tickerTask?.cancel()
         tickerTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -614,7 +772,8 @@ final class RecordingCoordinator {
                     guard let self, case .recording = self.state else { return }
                     self.state = .recording(
                         startedAt: startedAt,
-                        elapsed: Date().timeIntervalSince(startedAt)
+                        elapsed: Date().timeIntervalSince(startedAt),
+                        bundleIdentifier: bundleIdentifier
                     )
                 }
             }

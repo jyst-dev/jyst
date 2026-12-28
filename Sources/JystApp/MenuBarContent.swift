@@ -27,7 +27,8 @@ struct MenuBarContent: View {
                 onDownloadModel: { coordinator.tapDownloadSpeechModel() },
                 onDismissModelPrompt: { coordinator.tapDismissSpeechModelPrompt() },
                 onRetryDownload: { coordinator.tapRetryDownload() },
-                onCancelTranscription: { coordinator.tapCancelTranscription() }
+                onCancelTranscription: { coordinator.tapCancelTranscription() },
+                onDismissCallDetected: { coordinator.dismissDetectedCall() }
             )
 
             Divider()
@@ -133,9 +134,18 @@ private struct StateHeader: View {
                 Text("Starting…")
                     .font(.subheadline)
             }
-        case .recording(_, let elapsed):
+        case .callDetected(let bundleIdentifier):
             VStack(alignment: .leading, spacing: 4) {
-                Text("Recording")
+                Text(callDetectedHeadline(for: bundleIdentifier))
+                    .font(.headline)
+                Text("Would you like to record this call?")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .recording(_, let elapsed, let bundleIdentifier):
+            VStack(alignment: .leading, spacing: 4) {
+                Text(recordingHeadline(for: bundleIdentifier))
                     .font(.headline)
                 Text(formatElapsed(elapsed))
                     .font(.title3)
@@ -223,6 +233,7 @@ private struct PrimaryActionButton: View {
     let onDismissModelPrompt: () -> Void
     let onRetryDownload: () -> Void
     let onCancelTranscription: () -> Void
+    let onDismissCallDetected: () -> Void
 
     var body: some View {
         switch state {
@@ -230,6 +241,17 @@ private struct PrimaryActionButton: View {
             Button("Start recording", action: onTap)
                 .buttonStyle(.borderedProminent)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        case .callDetected:
+            // SPEC §10.5: two buttons, Record primary + Not now
+            // secondary. "Not now" dismisses the prompt for this
+            // call only (coordinator tracks the dismissal by
+            // call id).
+            HStack {
+                Button("Record", action: onTap)
+                    .buttonStyle(.borderedProminent)
+                Button("Not now", action: onDismissCallDetected)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .recording:
             Button("Stop", action: onTap)
                 .buttonStyle(.borderedProminent)
@@ -263,6 +285,34 @@ private struct PrimaryActionButton: View {
         case .requestingPermission, .startingUp, .stopping, .downloadingModel:
             EmptyView()
         }
+    }
+}
+
+/// SPEC §10.5 call-detected header. Returns the full headline as a
+/// single string so a future client added to
+/// `CallTargetDetector.supportedBundleIDs` without a matching case
+/// here falls back to a grammatical "Call detected" rather than the
+/// ungrammatical "Call call detected" a naïve concatenation would
+/// produce.
+private func callDetectedHeadline(for bundleIdentifier: String) -> String {
+    switch bundleIdentifier {
+    case "us.zoom.xos": return "Zoom call detected"
+    case "com.microsoft.teams2": return "Teams call detected"
+    default: return "Call detected"
+    }
+}
+
+/// SPEC §10.5 recording header. "Recording Zoom" / "Recording Teams"
+/// when a call client was detected at Start time; plain "Recording"
+/// for manual starts with no detected client (bundleIdentifier nil)
+/// AND for a future unknown client — same rationale as
+/// `callDetectedHeadline`'s fallback.
+private func recordingHeadline(for bundleIdentifier: String?) -> String {
+    guard let bundleIdentifier else { return "Recording" }
+    switch bundleIdentifier {
+    case "us.zoom.xos": return "Recording Zoom"
+    case "com.microsoft.teams2": return "Recording Teams"
+    default: return "Recording"
     }
 }
 
