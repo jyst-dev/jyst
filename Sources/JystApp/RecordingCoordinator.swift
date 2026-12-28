@@ -56,8 +56,17 @@ final class RecordingCoordinator {
     /// — the dot points at the newest note, not a count.
     private(set) var latestUnreadNoteURL: URL?
 
+    /// SPEC §6.4 per-lane signal health, rendered as the lane warning
+    /// (§10.5). Updates on the ticker Task — same 500 ms cadence as
+    /// the elapsed clock — from a `ChannelSignalMonitor` that the
+    /// recorders feed via audio-callback-thread hooks. Reset to
+    /// `.healthyBothLanes` on Start and after Stop so a stale warning
+    /// never leaks into a fresh session's early frames.
+    private(set) var laneHealth: ChannelSignalMonitor.State = .healthyBothLanes
+
     private var recorder: MicRecorder?
     private var systemAudioRecorder: SystemAudioRecorder?
+    private var signalMonitor: ChannelSignalMonitor?
     private var session: Session?
     private var tickerTask: Task<Void, Never>?
     private var transcribeTask: Task<Void, Never>?
@@ -417,28 +426,34 @@ final class RecordingCoordinator {
             let newSession = try store.createSession()
             createdSession = newSession
             let newRecorder = MicRecorder(outputURL: store.laneAURL(for: newSession))
+
+            // Lane B is best-effort. Peek at the detector *before*
+            // creating recorders so the signal monitor knows whether
+            // Lane B is in scope for this session. A later tap failure
+            // (SAR denied, process gone) will keep the monitor's Lane B
+            // marked applicable; it just stays silent and the §10.5 row
+            // amber-warns per the usual path.
+            let detectedTarget = CallTargetDetector.current()
+            let monitor = ChannelSignalMonitor(
+                laneBApplicable: detectedTarget != nil,
+                startedAt: newSession.startedAt
+            )
+            newRecorder.onInputBuffer = { [weak monitor] samples in
+                monitor?.pushLaneA(samples: samples)
+            }
             try newRecorder.start()
 
-            // Lane B is best-effort. If a native Zoom or Teams
-            // process is running we try to tap it; everything else
-            // records Lane A only. SAR denial is the one failure
-            // mode we surface to the UI — the user needs to grant
-            // the permission in Settings; every other tap failure
-            // falls back to Lane A so one broken call client does
-            // not cost the user their mic recording.
             var laneBRecorder: SystemAudioRecorder?
-            if let target = CallTargetDetector.current() {
+            if let target = detectedTarget {
                 let targetPID = target.processIdentifier
                 let bundleID = target.bundleIdentifier
                 let candidate = SystemAudioRecorder(
                     target: target,
                     outputURL: store.laneBURL(for: newSession)
                 )
-                // Wire give-up callbacks before start() so a
-                // same-tick failure is observed. No UI surface yet
-                // (TCC-health row lands in Phase 2c); for now the
-                // log breadcrumb is how a bug report can tell a
-                // mid-session Lane B drop from a never-started one.
+                // Wire give-up callbacks + signal monitor before
+                // start() so same-tick first-buffer events are
+                // observed.
                 candidate.onGiveUp = {
                     laneBLogger.error(
                         "Lane B capture abandoned: restart budget exhausted (pid=\(targetPID, privacy: .public), bundle=\(bundleID, privacy: .public))"
@@ -448,6 +463,11 @@ final class RecordingCoordinator {
                     laneBLogger.error(
                         "Lane B silent-track watchdog gave up (pid=\(targetPID, privacy: .public), bundle=\(bundleID, privacy: .public))"
                     )
+                }
+                candidate.liveSink = { [weak monitor] buffer in
+                    buffer.samples.withUnsafeBufferPointer { ptr in
+                        monitor?.pushLaneB(samples: ptr)
+                    }
                 }
                 do {
                     try candidate.start()
@@ -461,12 +481,6 @@ final class RecordingCoordinator {
                     state = .systemAudioRecordingDenied
                     return
                 } catch {
-                    // Keep Lane A; Lane B stays nil. The session
-                    // ends up as Lane A only, same shape as "no
-                    // call client running". Future TCC-health work
-                    // will surface this as a diagnostic in the
-                    // popover — for now log so a sysdiagnose can
-                    // tell "no call app" from "tap setup failed".
                     laneBLogger.error(
                         "Lane B start failed (non-denied), falling back to Lane A only: \(String(describing: error), privacy: .public)"
                     )
@@ -476,6 +490,12 @@ final class RecordingCoordinator {
             session = newSession
             recorder = newRecorder
             systemAudioRecorder = laneBRecorder
+            signalMonitor = monitor
+            // Seed from the monitor so Lane B's `.notApplicable` is
+            // reflected from the first render — a hard `.healthyBothLanes`
+            // would flash an "Others" row for Lane-A-only sessions until
+            // the first ticker tick overwrote it.
+            laneHealth = monitor.state(at: newSession.startedAt)
             let startedAt = newSession.startedAt
             // Carry the detected bundle id into the Recording state
             // so SPEC §10.5's "Recording Zoom" / "Recording Teams"
@@ -513,6 +533,8 @@ final class RecordingCoordinator {
         session = nil
         recorder = nil
         systemAudioRecorder = nil
+        signalMonitor = nil
+        laneHealth = .healthyBothLanes
 
         let finished: Session
         do {
@@ -781,11 +803,17 @@ final class RecordingCoordinator {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self, case .recording = self.state else { return }
+                    let now = Date()
                     self.state = .recording(
                         startedAt: startedAt,
-                        elapsed: Date().timeIntervalSince(startedAt),
+                        elapsed: now.timeIntervalSince(startedAt),
                         bundleIdentifier: bundleIdentifier
                     )
+                    if let next = self.signalMonitor?.state(at: now),
+                        next != self.laneHealth
+                    {
+                        self.laneHealth = next
+                    }
                 }
             }
         }

@@ -16,6 +16,18 @@ struct MenuBarContent: View {
         VStack(alignment: .leading, spacing: 12) {
             StateHeader(state: coordinator.state)
 
+            // SPEC §10.5 lane rows — present during .recording. Driven
+            // by the coordinator's laneHealth, which is updated on the
+            // ticker from the ChannelSignalMonitor.
+            if case .recording = coordinator.state {
+                LaneHealthRows(
+                    laneHealth: coordinator.laneHealth,
+                    onOpenSystemAudioSettings: {
+                        coordinator.openSystemAudioRecordingSettings()
+                    }
+                )
+            }
+
             PrimaryActionButton(
                 state: coordinator.state,
                 onTap: { coordinator.tapPrimary() },
@@ -219,6 +231,77 @@ private struct StateHeader: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+}
+
+/// SPEC §10.5 lane rows for the active recording state. Two rows: You
+/// (Lane A, microphone) and Others (Lane B, call app). When a channel
+/// goes silent while the other is active, the row flips to the amber
+/// warning variant with the hedged "No sound arriving" copy from SPEC
+/// §10.9 — we can't tell "denied" from "broken/desynced" without a TCC
+/// preflight, so the broken/desynced wording covers both cases.
+private struct LaneHealthRows: View {
+    let laneHealth: ChannelSignalMonitor.State
+    let onOpenSystemAudioSettings: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            LaneRow(
+                title: "You",
+                state: laneHealth.laneA,
+                deniedAction: nil
+            )
+            if laneHealth.laneB != .notApplicable {
+                LaneRow(
+                    title: "Others",
+                    state: laneHealth.laneB,
+                    deniedAction: ("Open System Settings", onOpenSystemAudioSettings)
+                )
+            }
+        }
+    }
+}
+
+private struct LaneRow: View {
+    let title: String
+    let state: ChannelSignalMonitor.LaneState
+    let deniedAction: (label: String, action: () -> Void)?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            indicator
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline)
+                if state == .silent {
+                    Text("No sound arriving")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let action = deniedAction {
+                        Button(action.label, action: action.action)
+                            .buttonStyle(.link)
+                            .font(.caption)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var indicator: some View {
+        switch state {
+        case .hasSignal:
+            Image(systemName: "circle.fill")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        case .silent:
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.footnote)
+                .foregroundStyle(.orange)
+        case .notApplicable:
+            EmptyView()
         }
     }
 }
