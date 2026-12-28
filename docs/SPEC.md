@@ -92,7 +92,11 @@ CLI (`jyst`) and MCP (`JystMCP`) modules return with v0.2.0 when MCP lands.
 - **Deferred to a follow-up PR:** the menu bar item's amber symbol (§10.4) and the Settings diagnostics panel. v0.1.0 ships the popover lane-row warning only.
 
 ### 6.5 AirPods / Bluetooth Protection
-- Default to the Mac's built-in microphone when AirPods/Bluetooth headphones are the active output device.
+- **Trigger (the HFP downgrade):** macOS forces a Bluetooth headset into HFP (hands-free, narrowband) when an app opens its input stream while the *same device* is also acting as the system output. The ground truth is "same CoreAudio device UID on input and output, and the transport is Bluetooth." Don't override when the user has deliberately chosen a USB microphone (e.g. Blue Yeti + AirPods for monitoring); the USB mic is kept.
+- **Picker's actual rule (slightly wider):** always swap away from a Bluetooth default input when (a) same-UID input and output, (b) *any* Bluetooth output is active (BT input + different BT output as output), or (c) the system output can't be read at all. The wider rule accepts a benign false positive (BT mic + non-BT output pair — rare; the user loses their preferred mic but keeps full-range audio) to eliminate false negatives (narrowband recording for a whole meeting).
+- **Fallback order** when the trigger fires: built-in microphone first (MacBook built-in beats Studio Display's built-in), then USB microphone, then aggregate. A non-Bluetooth input must exist, otherwise we fall through to the next rule.
+- **Headless Mac (no built-in):** on a Mac mini / Studio / Pro whose only available input is the paired BT headset, record from that headset rather than block Start. Lane A will be HFP quality. A SPEC §6.4 diagnostic is logged at Start so the user has a record of why audio sounds narrowband; the §10.5 "No sound arriving" amber warning stays reserved for actually silent lanes.
+- **Mechanism:** input device is pinned by CoreAudio UID through a raw IO proc on the input device itself (not `AVAudioEngine`, whose input graph silently ignores a post-init device switch).
 - **No override UI in v0.1.0.** The sensible default is applied silently. User-facing override returns in a later version if demand materializes.
 
 ## 7. Transcription & Diarization
