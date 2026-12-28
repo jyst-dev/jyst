@@ -23,11 +23,20 @@ public enum CallTargetDetector {
     /// Bundle IDs we recognize as a supported call client. Kept
     /// private so the scan logic is the only caller: callers that
     /// want to know whether a specific PID is supported go through
-    /// `target(from:)` with a one-element input.
+    /// `target(from:)` with a one-element input, or through
+    /// `isSupportedBundleID(_:)` for the pure yes/no check.
     private static let supportedBundleIDs: Set<String> = [
         "us.zoom.xos",  // native Zoom
         "com.microsoft.teams2",  // new Microsoft Teams
     ]
+
+    /// Whether `bundleID` names a supported call client. Exposed for
+    /// `CallActivityMonitor`, which filters IOPM-asserting PIDs down
+    /// to Zoom/Teams: a single source of truth for "which apps does
+    /// Jyst know how to handle" that both detectors consume.
+    public static func isSupportedBundleID(_ bundleID: String) -> Bool {
+        supportedBundleIDs.contains(bundleID)
+    }
 
     /// Lightweight projection of `NSRunningApplication` — the three
     /// fields this detector reads. A struct is easier to construct
