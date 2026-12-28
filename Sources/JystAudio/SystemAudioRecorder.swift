@@ -48,14 +48,65 @@ public final class SystemAudioRecorder: @unchecked Sendable {
         /// its deadline. Surfaced through the capture lifecycle;
         /// callers that need to react observe `onGiveUp`.
         case captureGaveUp
+        /// The process-tree enumeration found no PIDs under the
+        /// target bundle. Either the app exited between detection
+        /// and `start()`, or its running PIDs live outside the
+        /// bundle root (not expected for a normal `.app` install).
+        case noProcessesToTap
     }
 
-    /// The pid being tapped. Captured for logs and for the test
-    /// harness to assert against.
+    /// On-disk format constants, mirrored from the vendored
+    /// `AppAudioCapture` resampler output. Exposed as `static let`
+    /// so the recording coordinator's sidecar-metadata writer reads
+    /// them from here rather than hardcoding — same source-of-truth
+    /// shape `MicRecorder.sampleRate` / `.channels` / `.bitDepth`
+    /// use for Lane A. Change these together with the vendored
+    /// output format (see file header).
+    public static let sampleRate: Int = 16_000
+    public static let channels: Int = 1
+    public static let bitDepth: Int = 32
+
+    /// The primary pid the recorder was constructed with. Kept for
+    /// log breadcrumbs and for the test harness to assert against.
+    ///
+    /// Important: when the recorder was built with `init(target:)`,
+    /// the installed tap does NOT necessarily cover this exact pid.
+    /// `start()` resolves the full process tree under the target's
+    /// bundle and may filter out Chromium shell/helper pids that
+    /// do not carry audio — Teams 2.x, for example, routes call
+    /// audio through a utility helper under the Teams bundle, and
+    /// the shell pid stored here is dropped by
+    /// `ChromiumHelperFilter.tapSelection`. Logs that need the
+    /// actual tap set should rely on the vendored package's own
+    /// `"App audio tap: N PID(s) [...]"` entry, which is written
+    /// at start time. When built with `init(targetPID:)` — the
+    /// self-tap path used by the opt-in Lane B round-trip test —
+    /// the tap covers this single PID.
     public let targetPID: pid_t
     /// Where the Float32 LE PCM lands. Caller owns the directory;
     /// `SystemAudioRecorder` creates the file with mode `0o600`.
     public let outputURL: URL
+
+    /// Resolves the full list of PIDs to pass to `AppAudioCapture`
+    /// at `start()` time. Two production inits populate it:
+    ///
+    ///   - `init(target:)` walks the target bundle at `start()` time
+    ///     via `ProcessTreeEnumerator.pidsRooted(in:)` and then runs
+    ///     `ChromiumHelperFilter.tapSelection` so Electron-shaped
+    ///     call clients (Teams 2.x, future Discord/Slack) tap the
+    ///     audio-service + renderer helpers rather than the silent
+    ///     shell. Native apps (Zoom) fall through the filter
+    ///     unchanged and get every PID under the bundle — important
+    ///     because Zoom's call audio comes from `caphost.app`
+    ///     under `Contents/Frameworks/`.
+    ///
+    ///   - `init(targetPID:)` returns a single-element list. Used by
+    ///     the opt-in round-trip test, which taps `/usr/bin/afplay`;
+    ///     `afplay` has no `.app` bundle to enumerate, and the test
+    ///     already knows the exact PID to cover.
+    ///
+    /// The closure runs on the caller's thread inside `start()`.
+    private let pidResolver: @Sendable () -> [pid_t]
 
     // MARK: - Lock-protected mutable state
     //
@@ -91,9 +142,33 @@ public final class SystemAudioRecorder: @unchecked Sendable {
         set { lock.withLock { _onSilentTrackWatchdogGaveUp = newValue } }
     }
 
+    /// Production init: tap the full process tree of a call client
+    /// detected by `CallTargetDetector`. See `pidResolver` for why
+    /// a single-PID tap is not enough.
+    public init(target: CallTargetDetector.Target, outputURL: URL) {
+        self.targetPID = target.processIdentifier
+        self.outputURL = outputURL
+        self.pidResolver = {
+            let rooted = ProcessTreeEnumerator.pidsRooted(in: target.bundleURL)
+            // `tapSelection` is a no-op on a set with no Chromium
+            // audio-service helper (every native app, Zoom
+            // included), so this path works for both supported
+            // clients without branching on bundle id.
+            return ChromiumHelperFilter.tapSelection(
+                rooted,
+                includeRenderers: true
+            ).kept
+        }
+    }
+
+    /// Direct-PID init: tap exactly `targetPID` without consulting
+    /// any bundle. Used by the opt-in Lane B round-trip test to tap
+    /// `/usr/bin/afplay` (no `.app` bundle to enumerate); not used
+    /// in production.
     public init(targetPID: pid_t, outputURL: URL) {
         self.targetPID = targetPID
         self.outputURL = outputURL
+        self.pidResolver = { [targetPID] }
     }
 
     /// Opens the output file, creates the tap, and starts the
@@ -130,8 +205,15 @@ public final class SystemAudioRecorder: @unchecked Sendable {
                     message: error.localizedDescription)
             }
 
+            let pids = pidResolver()
+            guard !pids.isEmpty else {
+                handle.closeFile()
+                try? fm.removeItem(at: outputURL)
+                throw Error.noProcessesToTap
+            }
+
             let capture = AppAudioCapture(
-                pids: [targetPID],
+                pids: pids,
                 outputFileDescriptor: handle.fileDescriptor,
                 // 48 kHz / 2ch is the recommended CATap input; the
                 // vendored IOProc resamples + downmixes to 16 kHz

@@ -10,19 +10,26 @@ public struct SessionMetadata: Sendable, Equatable, Codable {
     public let startedAt: Date
     public let endedAt: Date
     public let laneA: LaneAudio
+    /// Present when the session captured system audio (Lane B).
+    /// Absent when only Lane A ran — e.g., the user clicked Start
+    /// without Zoom or Teams running. `format_version: 1` readers
+    /// written before Lane B existed will not see this key.
+    public let laneB: LaneAudio?
 
     public init(
         formatVersion: Int = 1,
         sessionID: SessionID,
         startedAt: Date,
         endedAt: Date,
-        laneA: LaneAudio
+        laneA: LaneAudio,
+        laneB: LaneAudio? = nil
     ) {
         self.formatVersion = formatVersion
         self.sessionID = sessionID
         self.startedAt = startedAt
         self.endedAt = endedAt
         self.laneA = laneA
+        self.laneB = laneB
     }
 
     public struct LaneAudio: Sendable, Equatable, Codable {
@@ -69,6 +76,7 @@ public struct SessionMetadata: Sendable, Equatable, Codable {
         case startedAt = "started_at"
         case endedAt = "ended_at"
         case laneA = "lane_a"
+        case laneB = "lane_b"
     }
 }
 

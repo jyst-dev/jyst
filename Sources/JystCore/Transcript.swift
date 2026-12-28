@@ -60,4 +60,21 @@ public struct Transcript: Sendable, Hashable {
         let h = total / 3_600
         return String(format: "%02d:%02d:%02d", h, m, s)
     }
+
+    /// Chronological merge of per-lane transcripts into one transcript.
+    /// SPEC §7: "per-lane timestamps are merged into a single
+    /// chronological transcript." When two segments start at exactly
+    /// the same second, the order in `transcripts` is preserved —
+    /// callers typically pass `[laneA, laneB]` so the user's own turn
+    /// wins any tie. Swift's `sorted(by:)` is not guaranteed stable,
+    /// so we break ties on the original offset ourselves.
+    public static func merged(_ transcripts: [Transcript]) -> Transcript {
+        let indexed = transcripts.flatMap(\.segments).enumerated().sorted {
+            if $0.element.startSeconds != $1.element.startSeconds {
+                return $0.element.startSeconds < $1.element.startSeconds
+            }
+            return $0.offset < $1.offset
+        }
+        return Transcript(segments: indexed.map(\.element))
+    }
 }
