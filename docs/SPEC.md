@@ -86,8 +86,10 @@ CLI (`jyst`) and MCP (`JystMCP`) modules return with v0.2.0 when MCP lands.
 
 ### 6.4 TCC Health & Audio Diagnostics
 - Monitor buffer delivery and RMS levels per channel independently.
-- Surface an amber warning symbol in the menu bar item and on the affected lane in the popover (§10.4, §10.5) if one channel drops to zero buffers or digital silence while the other is active. Red is reserved for the recording dot.
-- Distinguish *denied* from *broken/desynced* permissions in the diagnostics panel.
+- Surface an amber warning symbol on the affected lane in the popover (§10.5) if one channel drops to zero buffers or digital silence while the other is active. Red is reserved for the recording dot. (The menu bar item's amber symbol per §10.4 is a follow-up PR — see the deferral note below.)
+- **Silence thresholds (v0.1.0):** a channel is "silent" when its sliding-window RMS stays below `0.0005` (≈ −66 dBFS) for `30` contiguous seconds. The warning only fires when the *other* channel has had signal within the same 30-second window — "both silent" is a normal meeting pause and never warns. The 30-second debounce is a UX compromise: listener stretches in real meetings run long, the vendored Core Audio Tap watchdog uses `60` s for the same decision.
+- Distinguish *denied* from *broken/desynced* permissions in the diagnostics panel. **v0.1.0 limitation:** without a public TCC preflight API we cannot tell these apart at warning time, so the popover lane row uses the §10.9 broken/desynced copy ("No sound arriving" + Open System Settings) as a hedged superset — correct for both causes.
+- **Deferred to a follow-up PR:** the menu bar item's amber symbol (§10.4) and the Settings diagnostics panel. v0.1.0 ships the popover lane-row warning only.
 
 ### 6.5 AirPods / Bluetooth Protection
 - Default to the Mac's built-in microphone when AirPods/Bluetooth headphones are the active output device.

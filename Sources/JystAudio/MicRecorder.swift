@@ -41,6 +41,17 @@ public final class MicRecorder: @unchecked Sendable {
 
     public var state: State { lock.withLock { _state } }
 
+    /// SPEC §6.4 lane diagnostics hook. Called from the input-tap
+    /// callback with mono Float32 samples drawn from the *first* channel
+    /// of the device-native input buffer, before format conversion. Must
+    /// be non-blocking — runs on the audio-render-adjacent queue. Set
+    /// before `start()`; threading mirrors the `onGiveUp`-style setters
+    /// on `SystemAudioRecorder`.
+    public var onInputBuffer: (@Sendable (UnsafeBufferPointer<Float>) -> Void)? {
+        get { lock.withLock { _onInputBuffer } }
+        set { lock.withLock { _onInputBuffer = newValue } }
+    }
+
     public init(outputURL: URL) {
         self.outputURL = outputURL
     }
@@ -59,6 +70,7 @@ public final class MicRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var _state: State = .idle
     private var _bytesWritten: Int = 0
+    private var _onInputBuffer: (@Sendable (UnsafeBufferPointer<Float>) -> Void)?
     private var handle: FileHandle?
     private var engine: AVAudioEngine?
     private var converter: AVAudioConverter?
@@ -163,6 +175,26 @@ public final class MicRecorder: @unchecked Sendable {
     }
 
     private func handleBuffer(_ buffer: AVAudioPCMBuffer) {
+        // SPEC §6.4 diagnostics tap: snapshot the observer under the
+        // lock but call it *outside* the lock. `NSLock` is not
+        // reentrant, so any observer that reached back into
+        // `MicRecorder` (even the `state` getter) would deadlock on
+        // the audio-render-adjacent queue. Mirrors the pattern
+        // `SystemAudioRecorder` uses for its `onGiveUp` family. The
+        // AVAudioEngine tap owns `buffer` for the duration of this
+        // callback, so pointing into its data outside the lock is
+        // safe.
+        let observer = lock.withLock { _onInputBuffer }
+        if let observer,
+            let floatData = buffer.floatChannelData,
+            buffer.frameLength > 0
+        {
+            let samples = UnsafeBufferPointer(
+                start: floatData[0], count: Int(buffer.frameLength)
+            )
+            observer(samples)
+        }
+
         lock.withLock {
             guard
                 case .recording = _state,

@@ -122,6 +122,7 @@ public final class SystemAudioRecorder: @unchecked Sendable {
     private var _fileHandle: FileHandle?
     private var _onGiveUp: (@Sendable () -> Void)?
     private var _onSilentTrackWatchdogGaveUp: (@Sendable () -> Void)?
+    private var _liveSink: LiveAudioSink?
 
     /// Fired on the main queue when the vendored restart budget was
     /// exhausted — same semantics as `AppAudioCapture.onGiveUp`.
@@ -140,6 +141,28 @@ public final class SystemAudioRecorder: @unchecked Sendable {
     public var onSilentTrackWatchdogGaveUp: (@Sendable () -> Void)? {
         get { lock.withLock { _onSilentTrackWatchdogGaveUp } }
         set { lock.withLock { _onSilentTrackWatchdogGaveUp = newValue } }
+    }
+
+    /// SPEC §6.4 diagnostics tap. The vendored `AppAudioCapture` invokes
+    /// this closure synchronously from the CATap IOProc with the same
+    /// 16 kHz mono Float32 samples it writes to the output fd (see
+    /// `AppAudioCapture+LiveSink.swift`). Must be non-blocking.
+    ///
+    /// Must be set before `start()`: the value is captured into the
+    /// vendored `AppAudioCapture` by value at construction time, so a
+    /// later assignment is a no-op. The setter precondition guards
+    /// against that silently-wrong case.
+    public var liveSink: LiveAudioSink? {
+        get { lock.withLock { _liveSink } }
+        set {
+            lock.withLock {
+                precondition(
+                    _capture == nil,
+                    "SystemAudioRecorder.liveSink must be set before start(); vendored AppAudioCapture captures it by value."
+                )
+                _liveSink = newValue
+            }
+        }
     }
 
     /// Production init: tap the full process tree of a call client
@@ -221,7 +244,7 @@ public final class SystemAudioRecorder: @unchecked Sendable {
                 sampleRate: 48_000,
                 channels: 2,
                 debugLogging: false,
-                liveSink: nil
+                liveSink: _liveSink
             )
             // Callbacks read the user-visible closures through the
             // lock so a concurrent setter cannot see a half-written
