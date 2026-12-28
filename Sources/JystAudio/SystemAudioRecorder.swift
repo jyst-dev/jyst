@@ -29,7 +29,7 @@ import Foundation
 /// Spools 16 kHz mono Float32 LE PCM from a target process to disk
 /// via Core Audio Taps. See the file header for the lane-B rationale.
 @available(macOS 14.2, *)
-public final class SystemAudioRecorder: @unchecked Sendable {
+public final class SystemAudioRecorder: LaneBRecording, @unchecked Sendable {
     public enum Error: Swift.Error, Equatable {
         /// `AudioHardwareCreateProcessTap` failed with a status that
         /// maps to a denied System Audio Recording TCC grant.

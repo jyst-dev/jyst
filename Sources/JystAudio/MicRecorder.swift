@@ -25,7 +25,7 @@ private let micLogger = Logger(
 /// synchronously on its render-adjacent queue. Observers are snapshotted
 /// under the lock but invoked outside it (NSLock is non-reentrant),
 /// mirroring the `SystemAudioRecorder` pattern.
-public final class MicRecorder: @unchecked Sendable {
+public final class MicRecorder: LaneARecording, @unchecked Sendable {
     public enum State: Sendable, Equatable {
         case idle
         case recording(startedAt: Date)

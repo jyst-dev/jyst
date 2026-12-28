@@ -382,9 +382,10 @@ Verbatim copies, each with attribution header and `THIRD-PARTY-NOTICES.md` entry
 
 ## 16. Testing (Automated Quality Gates)
 
-Jyst is a transcription product; silent model-quality regressions are the failure mode most likely to ship. The automated test strategy has two tiers:
+Jyst is a transcription product; silent model-quality regressions are the failure mode most likely to ship. The automated test strategy runs in three tiers:
 
 - **Default tier** — pure Swift unit tests and the local `scripts/precheck.sh` (build, swift-format, CodeQL, Periphery). Runs on every revision, fast, no model required.
+- **Scenario tier** — in-process integration tests that swap the audio recorders and CoreAudio routing for canned-PCM fakes, replacing the manual Phase 2d smoke matrix. Runs as part of the default tier (committed fixtures ~1 MB total; under 100 ms).
 - **Opt-in tier** — the ASR-quality harness. Runs the full file → ASR → Markdown pipeline on a corpus of `<name>.wav` + `<name>.ref.txt` pairs and asserts Word Error Rate ≤ baseline. Needs the ~630 MB Parakeet model and a corpus; not in `precheck.sh`.
 
 ### 16.1 Headless driver
@@ -399,7 +400,18 @@ This is the exact `JystTranscription.Transcriber` the shipped app uses; only the
 
 Lane B (diarized) and two-lane invocations (`--mic` + `--sys`) land alongside Lane B and Sortformer, respectively. Until then the harness is Lane A only.
 
-### 16.2 Quality harness
+### 16.2 Scenario harness
+
+Default-tier integration tests under `Tests/JystAudioTests/` (`RecordingCoordinatorScenarioTests`). The harness exercises the audio layer by injecting three DI seams:
+
+- `AudioRouting` — struct-of-closures wrapping the four CoreAudio reads SPEC §6.5's picker makes. Tests script a device matrix (built-in mic + speakers, AirPods both sides, headless-Mac single-BT-input) and assert the picker's decision.
+- `LaneARecording` / `LaneBRecording` — protocols the coordinator depends on. `MicRecorder` and `SystemAudioRecorder` conform to them in production; `CannedPCMLaneARecorder` and `CannedPCMLaneBRecorder` (in the test target) read a committed PCM fixture and pump it through the same `onInputBuffer` / `liveSink` contracts, writing the exact on-disk byte formats (Int16 LE for Lane A, Float32 LE for Lane B).
+
+Fixtures live under `Tests/JystAudioTests/ScenarioFixtures/` and are committed to the repo so `swift test` works on any clean checkout. Fixtures are regenerated via `scripts/seed-scenarios.sh` (macOS `say` + `afconvert` + `dd` for a pure-zero silence track) — deterministic but not a quality signal; ASR quality still runs through §16.3 on real audio.
+
+Full coordinator-level end-to-end (tapPrimary → runStartFlow → recording → tapPrimary → runStopFlow → session files + Markdown) stays manual for now, because `RecordingCoordinator` lives in the non-SwiftPM JystApp target. When an XCUITest bundle lands it absorbs those scenarios.
+
+### 16.3 Quality harness
 
 Opt-in test target `JystAsrQualityTests`. Gated via env var:
 
@@ -413,7 +425,7 @@ JYST_ASR_TESTS=1 swift test --filter JystAsrQualityTests
 - Diarization Error Rate (DER) joins when Sortformer wiring lands; same pattern, per-sample RTTM references.
 - ROUGE-L for summarization joins when summarization lands; same pattern, `<name>.summary.ref.txt` alongside the audio.
 
-### 16.3 Corpus sourcing
+### 16.4 Corpus sourcing
 
 Audio files and the Parakeet model are **not** checked in. Two scripts seed the corpus:
 
@@ -422,11 +434,11 @@ Audio files and the Parakeet model are **not** checked in. Two scripts seed the 
 
 Custom corpora drop into `.local/testdata/corpus/` as `<stem>.wav` + `<stem>.ref.txt` pairs. The harness picks them up without configuration.
 
-### 16.4 CI posture
+### 16.5 CI posture
 
 The quality harness is **local-only**. GitHub-hosted macOS runners cannot reliably download the model, and the corpus is deliberately git-ignored. Same posture as `scripts/precheck.sh` — the merge gate is the author's machine. External contributors re-run the harness before opening a PR; when Jyst picks up a self-hosted Mac mini runner, the quality harness moves there alongside the rest of the local gate.
 
-### 16.5 Lane B (system audio) testing caveat
+### 16.6 Lane B (system audio) testing caveat
 
 CATap on macOS 14.2+ requires the running binary to hold a **System Audio Recording** TCC grant. The grant is tied to the signing identity, not the user — `swift test` rebuilds `swiftpm-testing-helper` per run with an ad-hoc signature, so the automated Lane B round-trip test (`SystemAudioRoundTripTests`) usually sees a silent capture. The test detects this, exercises the full `SystemAudioRecorder` code path, and skips the WER assertion with a diagnostic print.
 
