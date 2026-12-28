@@ -272,9 +272,11 @@ final class RecordingCoordinator {
             // falls back to Lane A so one broken call client does
             // not cost the user their mic recording.
             var laneBRecorder: SystemAudioRecorder?
-            if let targetPID = CallTargetDetector.current() {
+            if let target = CallTargetDetector.current() {
+                let targetPID = target.processIdentifier
+                let bundleID = target.bundleIdentifier
                 let candidate = SystemAudioRecorder(
-                    targetPID: targetPID,
+                    target: target,
                     outputURL: store.laneBURL(for: newSession)
                 )
                 // Wire give-up callbacks before start() so a
@@ -284,18 +286,21 @@ final class RecordingCoordinator {
                 // mid-session Lane B drop from a never-started one.
                 candidate.onGiveUp = {
                     laneBLogger.error(
-                        "Lane B capture abandoned: restart budget exhausted (pid=\(targetPID, privacy: .public))"
+                        "Lane B capture abandoned: restart budget exhausted (pid=\(targetPID, privacy: .public), bundle=\(bundleID, privacy: .public))"
                     )
                 }
                 candidate.onSilentTrackWatchdogGaveUp = {
                     laneBLogger.error(
-                        "Lane B silent-track watchdog gave up (pid=\(targetPID, privacy: .public))"
+                        "Lane B silent-track watchdog gave up (pid=\(targetPID, privacy: .public), bundle=\(bundleID, privacy: .public))"
                     )
                 }
                 do {
                     try candidate.start()
                     laneBRecorder = candidate
                 } catch SystemAudioRecorder.Error.systemAudioRecordingDenied {
+                    laneBLogger.error(
+                        "Lane B start: System Audio Recording denied (pid=\(targetPID, privacy: .public), bundle=\(bundleID, privacy: .public)); rolling back session"
+                    )
                     _ = try? newRecorder.stop()
                     try? FileManager.default.removeItem(at: newSession.directory)
                     state = .systemAudioRecordingDenied
@@ -444,8 +449,8 @@ final class RecordingCoordinator {
                     transcript = Transcript.merged([laneA, laneB])
                 } catch SpeechModel.Error.cacheMissing {
                     throw SpeechModel.Error.cacheMissing
-                } catch is CancellationError {
-                    throw CancellationError()
+                } catch let error as CancellationError {
+                    throw error
                 } catch {
                     laneBLogger.error(
                         "Lane B transcription failed, keeping Lane A only: \(String(describing: error), privacy: .public)"
@@ -544,13 +549,34 @@ final class RecordingCoordinator {
     /// the fd and we don't tap the write path), so sidecar metadata
     /// reads the final file size — correct because the vendored
     /// `stop()` drains the write queue before returning.
+    ///
+    /// Returns nil when the recorder is nil (no Lane B this session)
+    /// or when the file-size read fails (sandbox denial, file
+    /// removed between stop and metadata write). An unreadable file
+    /// is logged rather than silently normalized to `bytes_written:
+    /// 0`, which downstream tooling could misread as "Lane B ran
+    /// but captured nothing."
     private static func laneBMetadata(for recorder: SystemAudioRecorder?)
         -> SessionMetadata.LaneAudio?
     {
         guard let recorder else { return nil }
-        let bytes =
-            (try? FileManager.default
-                .attributesOfItem(atPath: recorder.outputURL.path)[.size] as? Int) ?? 0
+        let bytes: Int
+        do {
+            let attrs = try FileManager.default.attributesOfItem(
+                atPath: recorder.outputURL.path)
+            guard let size = attrs[.size] as? Int else {
+                laneBLogger.error(
+                    "Lane B stop: file-size attribute missing or wrong type at \(recorder.outputURL.path, privacy: .public); omitting lane_b from sidecar"
+                )
+                return nil
+            }
+            bytes = size
+        } catch {
+            laneBLogger.error(
+                "Lane B stop: failed to read output file size at \(recorder.outputURL.path, privacy: .public): \(String(describing: error), privacy: .public); omitting lane_b from sidecar"
+            )
+            return nil
+        }
         return SessionMetadata.LaneAudio(
             path: "laneB.pcm",
             sampleRate: SystemAudioRecorder.sampleRate,
