@@ -131,16 +131,15 @@ final class RecordingCoordinator {
     private func handle(activity: CallActivityMonitor.CallActivity) {
         switch activity {
         case .active(let instance):
-            // A direct `.active(A) → .active(B)` transition means
-            // A's call ended between polls. Drop A's dismissal
-            // entry so a never-seen `.none` edge doesn't leave A's
-            // callID in the set forever.
-            if let prev = activeCallInstance, prev.callID != instance.callID {
-                dismissedCallIDs.remove(prev.callID)
-            }
             activeCallInstance = instance
             // Suppress a re-prompt the user already dismissed for
-            // this specific call instance.
+            // this specific call instance. The dismissal set is
+            // kept across direct `.active(A) → .active(B)`
+            // transitions because the monitor reports only the
+            // single winning call per poll — if a user is in both
+            // Zoom and Teams and has dismissed both, we must not
+            // forget either when the winner flips between polls.
+            // The set is cleared on `.none` below.
             guard !dismissedCallIDs.contains(instance.callID) else { return }
             // Only promote to the prompt from idle or from an
             // existing prompt. Recording / stopping / transcribing
@@ -157,11 +156,9 @@ final class RecordingCoordinator {
             }
 
         case .none:
-            // No call means no dismissals matter — clearing the
-            // whole set here, rather than only `activeCallInstance?.callID`,
-            // avoids an indefinite leak if we ever missed a prior
-            // `.none` transition (e.g. two back-to-back `.active`
-            // events with different pids).
+            // No call means no dismissals matter — this clears any
+            // ids left by direct `.active(A) → .active(B)` flips
+            // too, so the set stays bounded.
             activeCallInstance = nil
             dismissedCallIDs.removeAll()
             if case .callDetected = state {
@@ -177,6 +174,17 @@ final class RecordingCoordinator {
         guard case .callDetected = state, let instance = activeCallInstance else { return }
         dismissedCallIDs.insert(instance.callID)
         state = .idle
+    }
+
+    /// Adds the currently-active call's id to the dismissal set, so
+    /// after the user records that call and clicks Stop,
+    /// `settleAfterFlow` falls through to `.idle` instead of
+    /// immediately re-prompting "Zoom call detected" for the meeting
+    /// they are already finishing. A manual Start with no active
+    /// call is a no-op.
+    private func dismissActiveCallForThisSession() {
+        guard let instance = activeCallInstance else { return }
+        dismissedCallIDs.insert(instance.callID)
     }
 
     /// Returns to the resting UI state at the end of a user flow
@@ -206,6 +214,7 @@ final class RecordingCoordinator {
     func tapPrimary() {
         switch state {
         case .idle, .nothingRecorded:
+            dismissActiveCallForThisSession()
             state = .requestingPermission
             Task { [bundleID = activeCallInstance?.bundleIdentifier] in
                 await runStartFlow(detectedBundleID: bundleID)
@@ -217,11 +226,13 @@ final class RecordingCoordinator {
             // `.active → .none` transition during the async
             // permission/start handshake can't blank out the
             // "Recording Zoom"/"Recording Teams" header.
+            dismissActiveCallForThisSession()
             state = .requestingPermission
             Task { [bundleID = activeCallInstance?.bundleIdentifier] in
                 await runStartFlow(detectedBundleID: bundleID)
             }
         case .permissionDenied, .systemAudioRecordingDenied:
+            dismissActiveCallForThisSession()
             state = .requestingPermission
             Task { [bundleID = activeCallInstance?.bundleIdentifier] in
                 await runStartFlow(detectedBundleID: bundleID)

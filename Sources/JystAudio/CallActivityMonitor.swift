@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import IOKit.pwr_mgt
+import OSLog
 
 /// Watches macOS power assertions to tell when a supported call client
 /// (native Zoom, new Teams) is actually in a call — not just launched.
@@ -139,9 +140,14 @@ public enum CallActivityMonitor {
     public static func liveSnapshots() -> [AssertionSnapshot] {
         var dict: Unmanaged<CFDictionary>?
         let status = IOPMCopyAssertionsByProcess(&dict)
-        guard status == kIOReturnSuccess,
-            let cfDict = dict?.takeRetainedValue() as NSDictionary?
-        else {
+        guard status == kIOReturnSuccess else {
+            // Log at .error so a feature-wide outage is visible in
+            // `log show --predicate 'subsystem == "dev.jyst.Jyst"'`
+            // instead of silently returning no calls.
+            Self.log.error("IOPMCopyAssertionsByProcess failed: 0x\(status, privacy: .public)")
+            return []
+        }
+        guard let cfDict = dict?.takeRetainedValue() as NSDictionary? else {
             return []
         }
         var snapshots: [AssertionSnapshot] = []
@@ -152,13 +158,24 @@ public enum CallActivityMonitor {
             let pid = pid_t(pidNumber.int32Value)
             for entry in entries {
                 let level = (entry[Self.levelKey] as? Int) ?? 0
-                let createdAt = (entry[Self.startWhenKey] as? Date) ?? .distantPast
+                // Drop entries with no `AssertStartWhen` key: without
+                // a stable timestamp we can't build a per-call id,
+                // and two different calls on the same pid would
+                // otherwise collapse to the same callID — a
+                // dismissed call would silently suppress the next
+                // one. Zoom and Teams both populate this in
+                // practice; if a future OS renames the key, the
+                // feature degrades to "never detects" rather than
+                // "silently suppresses after one Not now".
+                guard let createdAt = entry[Self.startWhenKey] as? Date else { continue }
                 snapshots.append(
                     AssertionSnapshot(pid: pid, level: level, createdAt: createdAt))
             }
         }
         return snapshots
     }
+
+    private static let log = Logger(subsystem: "dev.jyst.Jyst", category: "CallActivityMonitor")
 
     /// Live bundle-id lookup for one pid. Main-actor-isolated because
     /// `NSRunningApplication` is. The pure core takes any closure, so
@@ -193,28 +210,39 @@ public enum CallActivityMonitor {
     ) -> AsyncStream<CallActivity> {
         AsyncStream { continuation in
             let task = Task { @MainActor in
-                var last: CallActivity = .none
-                continuation.yield(last)  // seed the stream so a late subscriber sees a value
+                // Run the first poll synchronously so the seed is
+                // the real state (not `.none`) — if the user
+                // launches Jyst while already in a Zoom call, we
+                // want the prompt immediately, not after a 2 s
+                // Idle flicker.
+                var last = Self.pollOnce()
+                continuation.yield(last)
                 while !Task.isCancelled {
-                    let snapshots = Self.liveSnapshots()
-                    let ordered = Self.ordered(
-                        snapshots,
-                        by: NSWorkspace.shared.runningApplications.map(\.processIdentifier)
-                    )
-                    let current = Self.activity(
-                        from: ordered,
-                        resolveBundleID: { Self.liveBundleID(for: $0) }
-                    )
+                    try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
+                    if Task.isCancelled { break }
+                    let current = Self.pollOnce()
                     if current != last {
                         continuation.yield(current)
                         last = current
                     }
-                    try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
                 }
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    @MainActor
+    private static func pollOnce() -> CallActivity {
+        let snapshots = Self.liveSnapshots()
+        let ordered = Self.ordered(
+            snapshots,
+            by: NSWorkspace.shared.runningApplications.map(\.processIdentifier)
+        )
+        return Self.activity(
+            from: ordered,
+            resolveBundleID: { Self.liveBundleID(for: $0) }
+        )
     }
 
     /// Returns `snapshots` reordered so entries whose pid appears in
@@ -240,16 +268,16 @@ public enum CallActivityMonitor {
         }.map(\.element)
     }
 
-    /// Opaque callID: pid + earliest assertion createdAt, hashed into
-    /// a short hex string. Stable across polls as long as both inputs
-    /// stay the same; changes the moment the kernel reassigns the pid
-    /// or the app drops and re-acquires its assertion (i.e. a new
-    /// call). Not required to be cryptographically secure — this is
-    /// just a de-duplication key for the "Not now" dismissal set.
+    /// Opaque callID: literal `"pid-timeIntervalSince1970"`. Stable
+    /// across polls as long as both inputs stay the same; changes
+    /// the moment the kernel reassigns the pid or the app drops and
+    /// re-acquires its assertion (i.e. a new call). The raw form is
+    /// used rather than a hash because `String.hashValue` makes no
+    /// uniqueness guarantee — a collision between two distinct
+    /// `(pid, createdAt)` tuples would silently merge two calls
+    /// into one dismissal entry. The string never leaves process
+    /// memory, so opacity isn't a requirement.
     private static func callID(pid: pid_t, createdAt: Date) -> String {
-        // `String(hashValue)` is per-run-salt-sensitive, which is
-        // fine because callID never leaves process memory.
-        let combined = "\(pid)-\(createdAt.timeIntervalSince1970)"
-        return String(combined.hashValue, radix: 16, uppercase: false)
+        "\(pid)-\(createdAt.timeIntervalSince1970)"
     }
 }
