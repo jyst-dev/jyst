@@ -56,6 +56,10 @@ struct MenuBarContent: View {
                 .keyboardShortcut("q")
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            #if DEBUG
+                BuildFooter()
+            #endif
         }
         .padding(16)
         .frame(width: 320, alignment: .leading)
@@ -262,9 +266,15 @@ private struct PrimaryActionButton: View {
                 .buttonStyle(.borderedProminent)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .systemAudioRecordingDenied:
-            Button("Open System Settings", action: onOpenSystemAudioSettings)
-                .buttonStyle(.borderedProminent)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            // Two buttons — SAR has no pre-query API so the popover can
+            // not auto-detect that the user has granted it in Settings.
+            // Try again hits `tapPrimary` to re-probe via a fresh tap.
+            HStack {
+                Button("Open System Settings", action: onOpenSystemAudioSettings)
+                    .buttonStyle(.borderedProminent)
+                Button("Try again", action: onTap)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .error:
             Button("Dismiss", action: onDismiss)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -366,4 +376,38 @@ private func formatDownloadProgress(fraction: Double, totalBytes: Int64) -> Stri
     let totalMB = Int((Double(totalBytes) / 1_000_000).rounded())
     let downloadedMB = Int((Double(totalBytes) * fraction / 1_000_000).rounded())
     return "\(downloadedMB) MB of \(totalMB) MB"
+}
+
+/// Resolves the running binary's version + build time so a smoke-tester
+/// can tell at a glance which binary they just launched. The build time
+/// is the mtime of `Contents/MacOS/Jyst` inside the current `.app`, which
+/// Xcode rewrites on every incremental link — more reliable than
+/// `CFBundleVersion` (which we don't currently bump) and needs no
+/// project-file changes (hand-rolled pbxproj UUIDs, see CLAUDE.md).
+private enum BuildInfo {
+    static let versionAndBuildTime: String = {
+        let version =
+            Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let executableURL = Bundle.main.executableURL
+        let mtime = executableURL.flatMap {
+            try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate]
+                as? Date
+        }
+        guard let mtime else {
+            return "v\(version)"
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return "v\(version) · built \(formatter.string(from: mtime))"
+    }()
+}
+
+private struct BuildFooter: View {
+    var body: some View {
+        Text(BuildInfo.versionAndBuildTime)
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+    }
 }

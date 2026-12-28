@@ -249,25 +249,22 @@ final class RecordingCoordinator {
         }
     }
 
-    /// Called when the menu-bar popover appears. Two concerns:
+    /// Called when the menu-bar popover appears. Three concerns:
     ///   1. If we are parked in `.permissionDenied` but the user has
     ///      flipped the Microphone toggle in System Settings while we
     ///      were hidden, drop back to Idle so the Start button is
     ///      reachable without a relaunch.
-    ///   2. The "Nothing recorded" row is sticky — once the user has
+    ///   2. `.systemAudioRecordingDenied` is kept STICKY — there is
+    ///      no pre-query API for SAR, so bouncing back to Idle would
+    ///      silently hide the "Open System Settings" button and leave
+    ///      the user with no visible path to fix it. The next Start
+    ///      click is the authoritative re-probe.
+    ///   3. The "Nothing recorded" row is sticky — once the user has
     ///      left the popover with it visible (`popoverDidDisappear`
     ///      sets `nothingRecordedShown`), the next appearance resets
     ///      to Idle so the row does not linger.
     func popoverDidAppear() {
         if case .permissionDenied = state, MicPermission.current() == .authorized {
-            settleAfterFlow()
-        }
-        // SAR has no pre-query API, so we can't check "was it
-        // granted while the window was closed?" here — the tap
-        // attempt in runStartFlow is what finds out. Reset to .idle
-        // optimistically so the user can click Start again without a
-        // relaunch; if SAR is still denied we re-enter this state.
-        if case .systemAudioRecordingDenied = state {
             settleAfterFlow()
         }
         if case .nothingRecorded = state, nothingRecordedShown {
