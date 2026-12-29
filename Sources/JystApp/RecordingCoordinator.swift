@@ -52,8 +52,20 @@ final class RecordingCoordinator {
         case error(String)
     }
 
-    private(set) var state: UIState = .idle
+    private(set) var state: UIState = .idle {
+        didSet {
+            handleStateTransition(from: oldValue, to: state)
+        }
+    }
     private(set) var showsDiscardConfirmation: Bool = false
+
+    /// Tracks whether `StatusItemController` currently has the
+    /// popover visible — toggled by `popoverDidAppear*` /
+    /// `popoverDidDisappear`. Lets state transitions decide whether
+    /// a fresh `.callDetected` entry should start the countdown
+    /// immediately (popover already open via `settleAfterFlow`) or
+    /// wait for the popover to appear.
+    private var isPopoverVisible: Bool = false
 
     /// The most recent successful note that the user has not yet
     /// opened via the Notes menu item. `nil` after they click Notes,
@@ -143,7 +155,36 @@ final class RecordingCoordinator {
     /// was wired. Consumed in `onShouldPresentPopover.didSet`.
     private var pendingPopoverOpen = false
 
+    /// Countdown shown in the Not-now row of the `.callDetected`
+    /// popover (SPEC §10.5, Issue #39). Driven by `callDetectedTimer`
+    /// and the `callDetectedTickerTask` below. Nil whenever the timer
+    /// is not visibly ticking — including hover-paused — so the view
+    /// can hide the text with `if let` and never render a stale value.
+    private(set) var callDetectedCountdownSeconds: Int?
+    /// Pure state machine for the countdown. The coordinator owns the
+    /// ticker Task; the reducer owns the transition rules.
+    private var callDetectedTimer: CallDetectedTimer.State = .idle
+    /// Live tick Task — one `Task.sleep(1 s)` loop that fires
+    /// `.tickOneSecond` into the reducer each second while
+    /// `wantsTicker` is true. Cancelled on hover, close, dismiss,
+    /// and expiry.
+    private var callDetectedTickerTask: Task<Void, Never>?
+
     private static let latestUnreadNoteDefaultsKey = "dev.jyst.latestUnreadNoteURL"
+    /// UserDefaults key for the per-user override of the 30 s default
+    /// countdown. Documented in SPEC §10.5 — a Settings panel for it
+    /// lands with §10.9.
+    private static let callDetectedTimeoutDefaultsKey = "dev.jyst.callDetectedTimeoutSeconds"
+    private static let defaultCallDetectedTimeoutSeconds = 30
+
+    /// Reads the configured timeout, falling back to the 30 s default
+    /// when unset or implausibly small. Clamped to [5, 300] to keep
+    /// a typo in `defaults write` from producing an unusable prompt.
+    private static func configuredCallDetectedTimeoutSeconds() -> Int {
+        let raw = UserDefaults.standard.integer(forKey: callDetectedTimeoutDefaultsKey)
+        guard raw > 0 else { return defaultCallDetectedTimeoutSeconds }
+        return min(max(raw, 5), 300)
+    }
 
     init(
         laneAFactory: @escaping @Sendable (URL, String?) -> LaneARecording = { outputURL, uid in
@@ -300,52 +341,120 @@ final class RecordingCoordinator {
         }
     }
 
-    /// Called when the menu-bar popover appears. Three concerns:
-    ///   1. If we are parked in `.permissionDenied` but the user has
+    /// Called from `StatusItemController` via `NSPopoverDelegate`
+    /// when the popover becomes visible. Four concerns:
+    ///   1. Flip `isPopoverVisible` so state transitions know whether
+    ///      a fresh `.callDetected` entry should start the countdown
+    ///      now or wait for the next appear.
+    ///   2. If we're parked in `.permissionDenied` but the user has
     ///      flipped the Microphone toggle in System Settings while we
     ///      were hidden, drop back to Idle so the Start button is
     ///      reachable without a relaunch.
-    ///   2. `.systemAudioRecordingDenied` is kept STICKY — there is
+    ///      `.systemAudioRecordingDenied` is kept STICKY — there is
     ///      no pre-query API for SAR, so bouncing back to Idle would
-    ///      silently hide the "Open System Settings" button and leave
-    ///      the user with no visible path to fix it. The next Start
-    ///      click is the authoritative re-probe.
+    ///      silently hide the "Open System Settings" button.
     ///   3. The "Nothing recorded" row is sticky — once the user has
     ///      left the popover with it visible (`popoverDidDisappear`
     ///      sets `nothingRecordedShown`), the next appearance resets
     ///      to Idle so the row does not linger.
+    ///   4. If the appearance lands us on `.callDetected`, start a
+    ///      fresh timer (SPEC §10.5 / Issue #39). Re-opening a
+    ///      previously-closed prompt restarts at the full total.
     func popoverDidAppear() {
+        isPopoverVisible = true
+
         if case .permissionDenied = state, MicPermission.current() == .authorized {
             settleAfterFlow()
         }
         if case .nothingRecorded = state, nothingRecordedShown {
             settleAfterFlow()
         }
-    }
 
-    /// Called from SwiftUI `.onDisappear` on every popover close —
-    /// including programmatic closes from toggling the status button.
-    /// Deliberately narrow: only records that `.nothingRecorded` has
-    /// been seen so the next appearance can reset to Idle. The
-    /// implicit Not-now on a `.callDetected` close is handled in
-    /// `popoverWasDismissedByUser()` instead, which the controller
-    /// gates so toggling the status button to peek-and-hide does not
-    /// get interpreted as a dismissal.
-    func popoverDidDisappear() {
-        if case .nothingRecorded = state {
-            nothingRecordedShown = true
+        if case .callDetected = state {
+            applyCallDetectedTimerEvent(
+                .startFresh(totalSeconds: Self.configuredCallDetectedTimeoutSeconds()))
         }
     }
 
-    /// Called from `StatusItemController` via `NSPopoverDelegate`
-    /// only when the popover was closed by the user clicking outside
-    /// it or pressing Esc — *not* when it was closed programmatically
-    /// (status-item toggle, `showOnboarding` tear-down, etc.). SPEC
-    /// §10.5: a user-dismissed close while the prompt is up counts
-    /// as **Not now** for that call only.
-    func popoverWasDismissedByUser() {
-        if case .callDetected = state {
+    /// Called from `StatusItemController` via `NSPopoverDelegate` on
+    /// every popover close. SPEC §10.5 (Issue #39): closing the
+    /// popover does NOT count as Not-now; the call stays
+    /// `.callDetected` and the countdown is cancelled so a background
+    /// popover can never silently dismiss the call. Also records
+    /// `.nothingRecorded` as seen so the next appearance resets Idle.
+    func popoverDidDisappear() {
+        isPopoverVisible = false
+        if case .nothingRecorded = state {
+            nothingRecordedShown = true
+        }
+        applyCallDetectedTimerEvent(.cancel)
+    }
+
+    /// State-transition hook (fires from `state.didSet` on every
+    /// mutation). Starts the countdown when a fresh `.callDetected`
+    /// appears while the popover is already visible (the
+    /// `settleAfterFlow` path doesn't re-enter through `.onAppear`),
+    /// and cancels it whenever we leave `.callDetected` by any path
+    /// (Record → `.requestingPermission`, monitor → `.idle`, etc.).
+    private func handleStateTransition(from old: UIState, to new: UIState) {
+        let oldIsCallDetected: Bool
+        if case .callDetected = old { oldIsCallDetected = true } else { oldIsCallDetected = false }
+        let newIsCallDetected: Bool
+        if case .callDetected = new { newIsCallDetected = true } else { newIsCallDetected = false }
+
+        if oldIsCallDetected && !newIsCallDetected {
+            applyCallDetectedTimerEvent(.cancel)
+        } else if !oldIsCallDetected && newIsCallDetected && isPopoverVisible {
+            applyCallDetectedTimerEvent(
+                .startFresh(totalSeconds: Self.configuredCallDetectedTimeoutSeconds()))
+        }
+    }
+
+    /// SwiftUI `.onHover` entry point for the `.callDetected` subtree.
+    /// `entered == true` → pause; `entered == false` → resume. No-op
+    /// on any other state (hover on an Idle popover doesn't matter).
+    func callDetectedHoverChanged(entered: Bool) {
+        guard case .callDetected = state else { return }
+        applyCallDetectedTimerEvent(entered ? .hoverEntered : .hoverExited)
+    }
+
+    /// Single entry point for every timer event — folds through the
+    /// reducer, publishes the new `visibleSeconds`, adjusts the
+    /// ticker Task to match `wantsTicker`, and fires `dismissDetectedCall`
+    /// exactly once on the `.running → .expired` rising edge.
+    private func applyCallDetectedTimerEvent(_ event: CallDetectedTimer.Event) {
+        let prior = callDetectedTimer
+        callDetectedTimer = CallDetectedTimer.apply(event: event, to: prior)
+        callDetectedCountdownSeconds = CallDetectedTimer.visibleSeconds(in: callDetectedTimer)
+
+        let wants = CallDetectedTimer.wantsTicker(in: callDetectedTimer)
+        if wants && callDetectedTickerTask == nil {
+            spawnCallDetectedTickerTask()
+        } else if !wants {
+            callDetectedTickerTask?.cancel()
+            callDetectedTickerTask = nil
+        }
+
+        // Rising edge only — many spurious ticks on `.expired` must
+        // not re-fire the dismissal.
+        if CallDetectedTimer.isExpired(callDetectedTimer) && !CallDetectedTimer.isExpired(prior) {
             dismissDetectedCall()
+        }
+    }
+
+    /// Spawns the 1 Hz tick loop. Lives for as long as the reducer
+    /// says `wantsTicker`; the loop itself exits as soon as the task
+    /// is cancelled (which this file does from
+    /// `applyCallDetectedTimerEvent` on hover/cancel/expiry).
+    private func spawnCallDetectedTickerTask() {
+        callDetectedTickerTask?.cancel()
+        callDetectedTickerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                guard let self else { return }
+                self.applyCallDetectedTimerEvent(.tickOneSecond)
+            }
         }
     }
 

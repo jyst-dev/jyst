@@ -8,7 +8,7 @@
 // SwiftUI's scene has no programmatic open on macOS 14, which blocks
 // the "auto-open when a Zoom/Teams call is detected" behavior from
 // SPEC §10.5 and Issue #37. The popover content and the tray label
-// are still pure SwiftUI — see `MenuBarContent.swift` and `TrayLabel`
+// is still pure SwiftUI — see `MenuBarContent.swift`. The tray label
 // in `StatusItemController.swift`.
 //
 // The Getting Started window (SPEC §10.10) is hosted via AppKit in

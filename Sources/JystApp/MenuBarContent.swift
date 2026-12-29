@@ -1,8 +1,15 @@
 // SwiftUI popover for the menu-bar window. All SPEC §10.5 rows render
 // here; which rows are enabled and what the primary row says depends
-// on `RecordingCoordinator.state`. Copy consent notice and Settings…
-// remain disabled stubs until their respective PRs.
+// on `RecordingCoordinator.state`.
+//
+// Styling follows Issue #39: text-only rows, native-menu feel,
+// dividers between logical sections, keyboard shortcuts right-aligned.
+// No icons on rows. The `.callDetected` state renders a compact tree
+// with only the two decisions (Start recording + Not now) — all
+// utility rows are suppressed while a prompt is up so the user is not
+// distracted mid-call-join.
 
+import AppKit
 import JystAudio
 import JystCore
 import JystTranscription
@@ -13,70 +20,28 @@ struct MenuBarContent: View {
 
     var body: some View {
         @Bindable var binding = coordinator
-        VStack(alignment: .leading, spacing: 12) {
-            StateHeader(state: coordinator.state)
-
-            // SPEC §10.5 lane rows — present during .recording. Driven
-            // by the coordinator's laneHealth, which is updated on the
-            // ticker from the ChannelSignalMonitor.
-            if case .recording = coordinator.state {
-                LaneHealthRows(
-                    laneHealth: coordinator.laneHealth,
-                    onOpenSystemAudioSettings: {
-                        coordinator.openSystemAudioRecordingSettings()
-                    }
-                )
+        VStack(alignment: .leading, spacing: 0) {
+            if case .callDetected = coordinator.state {
+                compactCallDetectedTree
+            } else {
+                fullMenuTree
             }
-
-            PrimaryActionButton(
-                state: coordinator.state,
-                onTap: { coordinator.tapPrimary() },
-                onOpenSettings: { coordinator.openMicrophoneSettings() },
-                onOpenSystemAudioSettings: {
-                    coordinator.openSystemAudioRecordingSettings()
-                },
-                onDismiss: { coordinator.dismissError() },
-                onDownloadModel: { coordinator.tapDownloadSpeechModel() },
-                onDismissModelPrompt: { coordinator.tapDismissSpeechModelPrompt() },
-                onRetryDownload: { coordinator.tapRetryDownload() },
-                onCancelTranscription: { coordinator.tapCancelTranscription() },
-                onDismissCallDetected: { coordinator.dismissDetectedCall() }
-            )
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 6) {
-                NotesButton(
-                    hasUnread: coordinator.latestUnreadNoteURL != nil,
-                    onTap: { coordinator.tapNotes() }
-                )
-
-                Button("Copy consent notice") {
-                }
-                .disabled(true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button("Settings…") {
-                }
-                .keyboardShortcut(",")
-                .disabled(true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button("Quit Jyst") {
-                    NSApplication.shared.terminate(nil)
-                }
-                .keyboardShortcut("q")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            #if DEBUG
-                BuildFooter()
-            #endif
         }
-        .padding(16)
-        .frame(width: 320, alignment: .leading)
-        .onAppear { coordinator.popoverDidAppear() }
-        .onDisappear { coordinator.popoverDidDisappear() }
+        .padding(.vertical, 6)
+        .frame(width: 280, alignment: .leading)
+        // SPEC §10.5 / Issue #39: hover anywhere in the popover
+        // pauses the countdown. Attached to the outer container so
+        // moving over the state header or the Start recording row
+        // counts, not only the Not now row. No-op on any state
+        // other than `.callDetected` (coordinator short-circuits).
+        .onHover { entered in
+            coordinator.callDetectedHoverChanged(entered: entered)
+        }
+        // Appear/disappear hooks live on `StatusItemController` via
+        // `NSPopoverDelegate` — SwiftUI's `.onAppear`/`.onDisappear`
+        // also fire but at slightly different moments; using only the
+        // delegate guarantees one callback per real popover show/close
+        // (SPEC §10.5 timer + `.nothingRecorded` one-shot flag).
         .confirmationDialog(
             "Discard this recording?",
             isPresented: Binding(
@@ -97,220 +62,267 @@ struct MenuBarContent: View {
             Text("The audio will be deleted and no note will be saved.")
         }
     }
-}
 
-private struct StateHeader: View {
-    let state: RecordingCoordinator.UIState
-
-    var body: some View {
-        switch state {
-        case .idle:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Ready to record")
-                    .font(.headline)
-                Text("Jyst will ask when a Zoom or Teams call starts.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        case .requestingPermission:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Checking microphone access…")
-                    .font(.subheadline)
-            }
-        case .permissionDenied:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Microphone access needed")
-                    .font(.headline)
-                Text(
-                    "Jyst can only record with microphone access. "
-                        + "Open System Settings to grant it, then try again."
-                )
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        case .systemAudioRecordingDenied:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("System audio access needed")
-                    .font(.headline)
-                Text(
-                    "Jyst needs System Audio Recording access to hear "
-                        + "the other side of a Zoom or Teams call. "
-                        + "Open System Settings to grant it, then try again."
-                )
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        case .startingUp:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Starting…")
-                    .font(.subheadline)
-            }
-        case .callDetected(let bundleIdentifier):
-            VStack(alignment: .leading, spacing: 4) {
-                Text(callDetectedHeadline(for: bundleIdentifier))
-                    .font(.headline)
-                Text("Would you like to record this call?")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        case .recording(_, let elapsed, let bundleIdentifier):
-            VStack(alignment: .leading, spacing: 4) {
-                Text(recordingHeadline(for: bundleIdentifier))
-                    .font(.headline)
-                Text(formatElapsed(elapsed))
-                    .font(.title3)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-        case .stopping:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Stopping…")
-                    .font(.subheadline)
-            }
-        case .speechModelNeeded(_, let bytes):
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Waiting for the speech model")
-                    .font(.headline)
-                Text(
-                    "Your recording is saved. Download the speech model "
-                        + "(\(formatMegabytes(bytes))) to turn it into a note."
-                )
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        case .downloadingModel(_, let progress):
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Downloading speech model")
-                    .font(.headline)
-                ProgressView(value: progress)
-                Text(
-                    formatDownloadProgress(
-                        fraction: progress,
-                        totalBytes: JystTranscription.SpeechModel.approximateDownloadBytes
-                    )
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            }
-        case .downloadPaused:
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Download paused")
-                    .font(.headline)
-                // SPEC §10.10 locks this copy.
-                Text("Download paused. Check your internet connection.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        case .transcribing:
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Transcribing")
-                    .font(.headline)
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Both lanes are being transcribed on this Mac.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        case .nothingRecorded:
-            Text("Nothing recorded")
-                .font(.headline)
-        case .error(let message):
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Something went wrong")
-                    .font(.headline)
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
-/// SPEC §10.5 lane rows for the active recording state. Two rows: You
-/// (Lane A, microphone) and Others (Lane B, call app). When a channel
-/// goes silent while the other is active, the row flips to the amber
-/// warning variant with the hedged "No sound arriving" copy from SPEC
-/// §10.9 — we can't tell "denied" from "broken/desynced" without a TCC
-/// preflight, so the broken/desynced wording covers both cases.
-private struct LaneHealthRows: View {
-    let laneHealth: ChannelSignalMonitor.State
-    let onOpenSystemAudioSettings: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            LaneRow(
-                title: "You",
-                state: laneHealth.laneA,
-                deniedAction: nil
-            )
-            if laneHealth.laneB != .notApplicable {
-                LaneRow(
-                    title: "Others",
-                    state: laneHealth.laneB,
-                    deniedAction: ("Open System Settings", onOpenSystemAudioSettings)
-                )
-            }
-        }
-    }
-}
-
-private struct LaneRow: View {
-    let title: String
-    let state: ChannelSignalMonitor.LaneState
-    let deniedAction: (label: String, action: () -> Void)?
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            indicator
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline)
-                if state == .silent {
-                    Text("No sound arriving")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let action = deniedAction {
-                        Button(action.label, action: action.action)
-                            .buttonStyle(.link)
-                            .font(.caption)
-                    }
-                }
-            }
-        }
-    }
+    // MARK: - Compact tree: .callDetected
 
     @ViewBuilder
-    private var indicator: some View {
+    private var compactCallDetectedTree: some View {
+        StateHeader(state: coordinator.state)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 4)
+
+        MenuDivider()
+
+        MenuRow(label: "Start recording", role: .destructive) {
+            coordinator.tapPrimary()
+        }
+        MenuRow(
+            label: "Not now",
+            role: .muted,
+            trailing: {
+                AnyView(
+                    CountdownText(
+                        seconds: coordinator.callDetectedCountdownSeconds))
+            },
+            action: { coordinator.dismissDetectedCall() }
+        )
+    }
+
+    // MARK: - Full tree: every state except .callDetected
+
+    @ViewBuilder
+    private var fullMenuTree: some View {
+        // The subtle "Ready to record · Jyst will ask when…" header
+        // is intentionally dropped for `.idle`. Jyst runs always-on
+        // and the Start recording row speaks for itself; a quiet
+        // header just added width and visual noise. Non-idle states
+        // that genuinely need to communicate what's happening
+        // (Recording Zoom + timer, Transcribing, Download paused,
+        // error states) still render their `StateHeader`.
+        if headerIsVisible(for: coordinator.state) {
+            StateHeader(state: coordinator.state)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
+        }
+
+        if primaryActionIsVisible(for: coordinator.state) {
+            // Divider only pairs with a header above it; in `.idle`
+            // the header is hidden and the primary action is the
+            // first content row, so an unanchored divider would look
+            // orphaned at the top of the menu.
+            if headerIsVisible(for: coordinator.state) {
+                MenuDivider()
+            }
+            PrimaryActionRows(
+                state: coordinator.state,
+                onTap: { coordinator.tapPrimary() },
+                onOpenSettings: { coordinator.openMicrophoneSettings() },
+                onOpenSystemAudioSettings: {
+                    coordinator.openSystemAudioRecordingSettings()
+                },
+                onDismiss: { coordinator.dismissError() },
+                onDownloadModel: { coordinator.tapDownloadSpeechModel() },
+                onDismissModelPrompt: { coordinator.tapDismissSpeechModelPrompt() },
+                onRetryDownload: { coordinator.tapRetryDownload() },
+                onCancelTranscription: { coordinator.tapCancelTranscription() }
+            )
+        }
+
+        MenuDivider()
+
+        MenuRow(
+            label: "Notes",
+            role: .utility,
+            trailing: {
+                AnyView(
+                    UnreadDot(visible: coordinator.latestUnreadNoteURL != nil))
+            },
+            action: { coordinator.tapNotes() }
+        )
+        CopyConsentNoticeRow()
+        MenuRow(label: "Settings…", role: .disabled) {}
+
+        MenuDivider()
+
+        MenuRow(label: "Quit Jyst", role: .utility) {
+            NSApplication.shared.terminate(nil)
+        }
+    }
+
+    /// The idle state header is intentionally dropped — Jyst is
+    /// always-on and the Start recording row is self-explanatory.
+    /// Every other state uses the header to say what's happening
+    /// (Recording Zoom + timer, Transcribing, Download paused,
+    /// error copy, denied permissions, etc.).
+    private func headerIsVisible(for state: RecordingCoordinator.UIState) -> Bool {
         switch state {
-        case .hasSignal:
-            Image(systemName: "circle.fill")
-                .font(.caption2)
+        case .idle:
+            return false
+        default:
+            return true
+        }
+    }
+
+    /// SPEC §10.5: the primary action row vanishes when the state
+    /// has no action (requestingPermission, startingUp, stopping,
+    /// downloadingModel). Keeps the menu from showing an empty
+    /// spacer under the state header during those transitions.
+    private func primaryActionIsVisible(for state: RecordingCoordinator.UIState) -> Bool {
+        switch state {
+        case .requestingPermission, .startingUp, .stopping, .downloadingModel:
+            return false
+        default:
+            return true
+        }
+    }
+}
+
+// MARK: - MenuRow
+
+/// Native-menu-style row. Full-width tap target, hover highlight,
+/// text-only label, optional trailing slot (shortcut glyph, timer,
+/// dot). Four roles cover every primary action and utility row.
+struct MenuRow: View {
+    enum Role {
+        case primary
+        case destructive
+        case utility
+        case muted
+        case disabled
+    }
+
+    let label: String
+    let role: Role
+    let trailing: (() -> AnyView)?
+    let action: () -> Void
+
+    init(
+        label: String,
+        role: Role,
+        trailing: (() -> AnyView)? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.label = label
+        self.role = role
+        self.trailing = trailing
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(label)
+                    .font(.body)
+                    .fontWeight(fontWeight)
+                    .foregroundStyle(foregroundStyle)
+                Spacer()
+                if let trailing {
+                    trailing()
+                }
+            }
+            .contentShape(Rectangle())
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(MenuRowButtonStyle())
+        .disabled(role == .disabled)
+    }
+
+    private var fontWeight: Font.Weight {
+        switch role {
+        case .primary, .destructive: return .semibold
+        default: return .regular
+        }
+    }
+
+    private var foregroundStyle: AnyShapeStyle {
+        switch role {
+        case .primary: return AnyShapeStyle(Color.accentColor)
+        case .destructive: return AnyShapeStyle(Color.red)
+        case .utility: return AnyShapeStyle(HierarchicalShapeStyle.primary)
+        case .muted: return AnyShapeStyle(HierarchicalShapeStyle.secondary)
+        case .disabled: return AnyShapeStyle(HierarchicalShapeStyle.tertiary)
+        }
+    }
+}
+
+/// Native-looking hover + press backgrounds. `makeBody` renders only
+/// `configuration.label`, so SwiftUI's default button chrome is
+/// suppressed without needing `.plain` at the call site — the result
+/// is a rectangular highlight that mirrors `NSMenu` item appearance.
+private struct MenuRowButtonStyle: ButtonStyle {
+    @State private var isHovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(
+                        configuration.isPressed
+                            ? AnyShapeStyle(HierarchicalShapeStyle.quaternary)
+                            : (isHovering
+                                ? AnyShapeStyle(HierarchicalShapeStyle.quinary)
+                                : AnyShapeStyle(Color.clear))
+                    )
+                    .padding(.horizontal, 6)
+            )
+            .onHover { isHovering = $0 }
+    }
+}
+
+// MARK: - CountdownText (SPEC §10.5 / Issue #39)
+
+/// Renders `28s` with monospaced digits and secondary color. Hidden
+/// whenever `seconds` is nil — hover pause clears the value in the
+/// coordinator, so an empty trailing slot is the correct render.
+struct CountdownText: View {
+    let seconds: Int?
+
+    var body: some View {
+        if let seconds {
+            Text("\(seconds)s")
+                .font(.body)
+                .monospacedDigit()
                 .foregroundStyle(.secondary)
-        case .silent:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.footnote)
-                .foregroundStyle(.orange)
-        case .notApplicable:
+        } else {
             EmptyView()
         }
     }
 }
 
-private struct PrimaryActionButton: View {
+/// Trailing unread-note dot for the Notes row. SPEC §10.5 (Issue #39):
+/// moved from leading to trailing to match native "available" dots.
+private struct UnreadDot: View {
+    let visible: Bool
+
+    var body: some View {
+        if visible {
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: 6, height: 6)
+                .accessibilityLabel("New note")
+        } else {
+            EmptyView()
+        }
+    }
+}
+
+/// Hairline divider between logical sections. Full-width, with
+/// enough vertical breathing room to match native menu spacing.
+private struct MenuDivider: View {
+    var body: some View {
+        Divider()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+    }
+}
+
+// MARK: - PrimaryActionRows
+
+/// Emits the right primary-action `MenuRow`(s) for the given state.
+/// Separated from `MenuBarContent.body` to keep the main switch
+/// readable; `.callDetected` is handled inline in the compact tree.
+private struct PrimaryActionRows: View {
     let state: RecordingCoordinator.UIState
     let onTap: () -> Void
     let onOpenSettings: () -> Void
@@ -320,63 +332,191 @@ private struct PrimaryActionButton: View {
     let onDismissModelPrompt: () -> Void
     let onRetryDownload: () -> Void
     let onCancelTranscription: () -> Void
-    let onDismissCallDetected: () -> Void
 
     var body: some View {
         switch state {
         case .idle, .nothingRecorded:
-            Button("Start recording", action: onTap)
-                .buttonStyle(.borderedProminent)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MenuRow(label: "Start recording", role: .destructive, action: onTap)
         case .callDetected:
-            // SPEC §10.5: two buttons, Record primary + Not now
-            // secondary. "Not now" dismisses the prompt for this
-            // call only (coordinator tracks the dismissal by
-            // call id).
-            HStack {
-                Button("Record", action: onTap)
-                    .buttonStyle(.borderedProminent)
-                Button("Not now", action: onDismissCallDetected)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Handled in MenuBarContent.compactCallDetectedTree.
+            EmptyView()
         case .recording:
-            Button("Stop", action: onTap)
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MenuRow(label: "Stop", role: .destructive, action: onTap)
         case .permissionDenied:
-            Button("Open System Settings", action: onOpenSettings)
-                .buttonStyle(.borderedProminent)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MenuRow(label: "Open System Settings", role: .primary, action: onOpenSettings)
         case .systemAudioRecordingDenied:
-            // Two buttons — SAR has no pre-query API so the popover can
-            // not auto-detect that the user has granted it in Settings.
-            // Try again hits `tapPrimary` to re-probe via a fresh tap.
-            HStack {
-                Button("Open System Settings", action: onOpenSystemAudioSettings)
-                    .buttonStyle(.borderedProminent)
-                Button("Try again", action: onTap)
+            MenuRow(label: "Open System Settings", role: .primary) {
+                onOpenSystemAudioSettings()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            MenuRow(label: "Try again", role: .utility, action: onTap)
         case .error:
-            Button("Dismiss", action: onDismiss)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MenuRow(label: "Dismiss", role: .utility, action: onDismiss)
         case .speechModelNeeded:
-            HStack {
-                Button("Download", action: onDownloadModel)
-                    .buttonStyle(.borderedProminent)
-                Button("Not now", action: onDismissModelPrompt)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            MenuRow(label: "Download", role: .primary, action: onDownloadModel)
+            MenuRow(label: "Not now", role: .utility, action: onDismissModelPrompt)
         case .downloadPaused:
-            Button("Try again", action: onRetryDownload)
-                .buttonStyle(.borderedProminent)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MenuRow(label: "Try again", role: .primary, action: onRetryDownload)
         case .transcribing:
-            Button("Cancel", action: onCancelTranscription)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MenuRow(label: "Cancel", role: .utility, action: onCancelTranscription)
         case .requestingPermission, .startingUp, .stopping, .downloadingModel:
             EmptyView()
+        }
+    }
+}
+
+// MARK: - CopyConsentNoticeRow (Issue #39 item 6)
+
+/// Clicking copies the SPEC §10.2 consent text to the clipboard and
+/// flashes the row label to "Copied to clipboard" for 1.5 s. No icon,
+/// no toast — the in-row text swap is the entire feedback.
+private struct CopyConsentNoticeRow: View {
+    @State private var showingCopiedFlash = false
+    @State private var revertTask: Task<Void, Never>?
+
+    var body: some View {
+        MenuRow(
+            label: showingCopiedFlash ? "Copied to clipboard" : "Copy consent notice",
+            role: showingCopiedFlash ? .muted : .utility
+        ) {
+            copyConsentNotice()
+        }
+    }
+
+    private func copyConsentNotice() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(consentNoticeText, forType: .string)
+        showingCopiedFlash = true
+        // Cancel any in-flight revert so a rapid second click gives
+        // the user the full 1.5 s of feedback from the most recent
+        // copy, not whatever was left on the older task's clock.
+        revertTask?.cancel()
+        revertTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if !Task.isCancelled {
+                showingCopiedFlash = false
+            }
+        }
+    }
+
+    // SPEC §10.2 — verbatim-locked consent notice copy.
+    private var consentNoticeText: String {
+        "Hi — I'm recording this meeting with Jyst (jyst.dev) so we can share"
+            + " accurate notes. The audio stays on my Mac. Please let me know"
+            + " if you'd prefer I don't record."
+    }
+}
+
+// MARK: - State header
+
+private struct StateHeader: View {
+    let state: RecordingCoordinator.UIState
+
+    var body: some View {
+        switch state {
+        case .idle:
+            headline("Ready to record", subtitle: "Jyst will ask when a Zoom or Teams call starts.")
+        case .requestingPermission:
+            inlineProgress("Checking microphone access…")
+        case .permissionDenied:
+            headline(
+                "Microphone access needed",
+                subtitle:
+                    "Jyst can only record with microphone access. Open System Settings to grant it, then try again."
+            )
+        case .systemAudioRecordingDenied:
+            headline(
+                "System audio access needed",
+                subtitle:
+                    "Jyst needs System Audio Recording access to hear the other side of a Zoom or Teams call. Open System Settings to grant it, then try again."
+            )
+        case .startingUp:
+            inlineProgress("Starting…")
+        case .callDetected(let bundleIdentifier):
+            headline(callDetectedHeadline(for: bundleIdentifier), subtitle: nil)
+        case .recording(_, let elapsed, let bundleIdentifier):
+            VStack(alignment: .leading, spacing: 2) {
+                Text(recordingHeadline(for: bundleIdentifier))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text(formatElapsed(elapsed))
+                    .font(.title3)
+                    .monospacedDigit()
+            }
+        case .stopping:
+            inlineProgress("Stopping…")
+        case .speechModelNeeded(_, let bytes):
+            headline(
+                "Waiting for the speech model",
+                subtitle:
+                    "Your recording is saved. Download the speech model (\(formatMegabytes(bytes))) to turn it into a note."
+            )
+        case .downloadingModel(_, let progress):
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Downloading speech model")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                ProgressView(value: progress)
+                Text(
+                    formatDownloadProgress(
+                        fraction: progress,
+                        totalBytes: JystTranscription.SpeechModel.approximateDownloadBytes
+                    )
+                )
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .monospacedDigit()
+            }
+        case .downloadPaused:
+            headline(
+                "Download paused",
+                // SPEC §10.10 locks this copy.
+                subtitle: "Download paused. Check your internet connection."
+            )
+        case .transcribing:
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Transcribing")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Both lanes are being transcribed on this Mac.")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        case .nothingRecorded:
+            Text("Nothing recorded")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        case .error(let message):
+            headline("Something went wrong", subtitle: message)
+        }
+    }
+
+    @ViewBuilder
+    private func headline(_ title: String, subtitle: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func inlineProgress(_ label: String) -> some View {
+        HStack(spacing: 6) {
+            ProgressView().controlSize(.small)
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
     }
 }
@@ -395,11 +535,7 @@ private func callDetectedHeadline(for bundleIdentifier: String) -> String {
     }
 }
 
-/// SPEC §10.5 recording header. "Recording Zoom" / "Recording Teams"
-/// when a call client was detected at Start time; plain "Recording"
-/// for manual starts with no detected client (bundleIdentifier nil)
-/// AND for a future unknown client — same rationale as
-/// `callDetectedHeadline`'s fallback.
+/// SPEC §10.5 recording header.
 private func recordingHeadline(for bundleIdentifier: String?) -> String {
     guard let bundleIdentifier else { return "Recording" }
     switch bundleIdentifier {
@@ -409,34 +545,8 @@ private func recordingHeadline(for bundleIdentifier: String?) -> String {
     }
 }
 
-/// The Notes row in the lower utility stack. A blue filled dot before
-/// the label when there's a note the user has not yet opened, else
-/// just the label. Click behavior lives in `tapNotes` on the
-/// coordinator — opens Finder selecting the unread note if present,
-/// else opens the notes folder.
-private struct NotesButton: View {
-    let hasUnread: Bool
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 6) {
-                if hasUnread {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 6, height: 6)
-                }
-                Text("Notes")
-            }
-        }
-        .accessibilityLabel(hasUnread ? "Notes, new note" : "Notes")
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 /// SPEC §10.4: MM:SS under one hour, H:MM:SS at one hour, HH:MM:SS at
-/// ten hours. Width therefore changes at 1h and 10h — monospaced digits
-/// handle it smoothly within each tier.
+/// ten hours.
 func formatElapsed(_ seconds: TimeInterval) -> String {
     let total = max(0, Int(seconds))
     let s = total % 60
@@ -454,43 +564,8 @@ private func formatMegabytes(_ bytes: Int64) -> String {
 }
 
 /// SPEC §10.10: "Show real progress in MB … size always shown".
-/// Renders e.g. `"270 MB of 630 MB"`.
 private func formatDownloadProgress(fraction: Double, totalBytes: Int64) -> String {
     let totalMB = Int((Double(totalBytes) / 1_000_000).rounded())
     let downloadedMB = Int((Double(totalBytes) * fraction / 1_000_000).rounded())
     return "\(downloadedMB) MB of \(totalMB) MB"
-}
-
-/// Resolves the running binary's version + build time so a smoke-tester
-/// can tell at a glance which binary they just launched. The build time
-/// is the mtime of `Contents/MacOS/Jyst` inside the current `.app`, which
-/// Xcode rewrites on every incremental link — more reliable than
-/// `CFBundleVersion` (which we don't currently bump) and needs no
-/// project-file changes (hand-rolled pbxproj UUIDs, see CLAUDE.md).
-private enum BuildInfo {
-    static let versionAndBuildTime: String = {
-        let version =
-            Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-        let executableURL = Bundle.main.executableURL
-        let mtime = executableURL.flatMap {
-            try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate]
-                as? Date
-        }
-        guard let mtime else {
-            return "v\(version)"
-        }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return "v\(version) · built \(formatter.string(from: mtime))"
-    }()
-}
-
-private struct BuildFooter: View {
-    var body: some View {
-        Text(BuildInfo.versionAndBuildTime)
-            .font(.caption2)
-            .foregroundStyle(.tertiary)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-    }
 }

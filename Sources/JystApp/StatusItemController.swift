@@ -1,15 +1,18 @@
 // AppKit-backed replacement for SwiftUI's `MenuBarExtra` scene.
 // Owns the `NSStatusItem` + `NSPopover` pair that render the menu-bar
-// surface. The popover content and the tray label are still pure
-// SwiftUI — this controller is only the host that gives us a
-// programmatic `showPopover()` entry point, which `MenuBarExtra` on
-// macOS 14 does not expose (see also the Issue #37 design plan).
+// surface. Popover content is still SwiftUI; the tray label itself
+// is drawn with plain `NSStatusBarButton` title + image, which is
+// what native menu-bar apps do. Previous attempts to host a SwiftUI
+// `TrayLabel` in the button never ticked the recording clock —
+// `NSHostingView` doesn't reliably propagate `@Observable` updates
+// and `NSHostingController` added as a subview had sizing problems
+// that left the label invisible. Native AppKit sidesteps both.
 //
-// Why the refactor: Issue #37 needs the popover to open itself when a
-// Zoom or Teams call is detected. There is no supported way to open
-// a `MenuBarExtra` popover from code on macOS 14, so the menu-bar
-// surface is hosted through AppKit for the one capability that
-// matters here. SwiftUI content stays untouched.
+// Why the refactor in the first place: Issue #37 needs the popover to
+// open itself when a Zoom or Teams call is detected. There is no
+// supported way to open a `MenuBarExtra` popover from code on macOS
+// 14, so the menu-bar surface is hosted through AppKit for the one
+// capability that matters here.
 
 import AppKit
 import SwiftUI
@@ -28,12 +31,12 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private let statusItem: NSStatusItem
     private let popover: NSPopover
     private let coordinator: RecordingCoordinator
-    /// True while `togglePopover()` is driving a programmatic close.
-    /// Reset in `popoverDidClose(_:)`. Lets the delegate distinguish
-    /// a user-initiated dismissal (click outside, Esc) from a toggle
-    /// close so the latter does not get interpreted as **Not now**
-    /// (SPEC §10.5).
-    private var isProgrammaticallyClosing = false
+    /// Global event monitor used while the popover is shown. Fires on
+    /// mouse-down events outside the app (status bar, Dock, other
+    /// windows, the desktop) and closes the popover. See
+    /// `installClickMonitor()` for why this replaces the built-in
+    /// `.transient` behavior.
+    private var outsideClickMonitor: Any?
 
     init(coordinator: RecordingCoordinator) {
         self.coordinator = coordinator
@@ -43,6 +46,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
         configurePopover()
         configureStatusItem()
+        updateTrayLabel()
+        armTrayLabelUpdates()
     }
 
     /// Opens the popover under the status button if it is not already
@@ -74,30 +79,53 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         } else {
             statusItemLogger.error("showPopover: no popover window after show")
         }
+        installClickMonitor()
     }
 
     // MARK: - NSPopoverDelegate
 
-    /// NSPopoverDelegate callback that fires on every close.
-    /// `isProgrammaticallyClosing` is set by `togglePopover` when the
-    /// close comes from the status-item toggle; anything else — click
-    /// outside the popover, Esc, space/display switch — is treated
-    /// as a user dismissal. `popoverDidDisappear` on the SwiftUI side
-    /// still runs on every close and handles the `.nothingRecorded`
-    /// one-shot flag independently.
+    /// Fires every time the popover appears. Routes to
+    /// `coordinator.popoverDidAppear()` which owns the full on-appear
+    /// state machine: visibility flag, `.callDetected` countdown
+    /// start, `.permissionDenied` settle-back, `.nothingRecorded`
+    /// one-shot flag.
+    func popoverDidShow(_ notification: Notification) {
+        coordinator.popoverDidAppear()
+    }
+
+    /// Fires on every popover close — user click-away, Esc, and
+    /// programmatic `performClose`. SPEC §10.5 (Issue #39): closing
+    /// never dismisses the detected call; the coordinator just
+    /// cancels its countdown so a background popover can't silently
+    /// time out, and clears the `.nothingRecorded` one-shot flag.
     func popoverDidClose(_ notification: Notification) {
-        let wasProgrammatic = isProgrammaticallyClosing
-        isProgrammaticallyClosing = false
-        if !wasProgrammatic {
-            coordinator.popoverWasDismissedByUser()
-        }
+        removeClickMonitor()
+        coordinator.popoverDidDisappear()
     }
 
     // MARK: - Private
 
     private func configurePopover() {
-        popover.behavior = .transient
-        popover.animates = true
+        // `.applicationDefined` means AppKit does NOT auto-close on
+        // click-out. We handle close manually via a global event
+        // monitor installed in `showPopover()`. This fixes two issues
+        // that `.transient` had:
+        //   1. Clicking the status item while the popover was open
+        //      raced between transient-close (dismissing the popover)
+        //      and the button action (which re-opened it), so
+        //      clicking the top of the icon kept re-opening instead
+        //      of toggling cleanly.
+        //   2. Clicks on empty menu-bar area did not reliably close
+        //      the popover under `.transient`; NSMenu-based apps
+        //      (Zoom etc.) always close on any outside click, and we
+        //      want the same.
+        popover.behavior = .applicationDefined
+        // Native NSMenu has no open/close animation; Zoom and other
+        // menu-bar apps feel instant because they use NSMenu. With
+        // `animates = true` the popover's fade/scale adds ~150-200 ms
+        // of perceived latency on every open. `false` lands it in a
+        // single frame — closer to the native feel.
+        popover.animates = false
         popover.delegate = self
         popover.contentViewController = NSHostingController(
             rootView: MenuBarContent().environment(coordinator)
@@ -108,63 +136,128 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         guard let button = statusItem.button else { return }
         button.target = self
         button.action = #selector(togglePopover)
-
-        // Clear the default NSStatusItem image/title so the hosted
-        // SwiftUI label is the only thing laying out the button
-        // width. Without this, `.variableLength` sizes to the sum of
-        // the native title bounds and the SwiftUI HStack, which
-        // produces visible jitter as the elapsed clock ticks during
-        // `.recording`.
-        button.image = nil
-        button.title = ""
-        button.imagePosition = .noImage
-
-        // The tray label is SwiftUI (same shape MenuBarExtra used): an
-        // SF Symbol in the resting state, `[icon] ● MM:SS` while
-        // recording. Hosted as a subview so state changes re-render in
-        // place; NSHostingView propagates its intrinsic size up, which
-        // combines with `variableLength` to auto-resize the button.
-        let hosting = NSHostingView(rootView: TrayLabel().environment(coordinator))
-        hosting.translatesAutoresizingMaskIntoConstraints = false
-        hosting.setContentHuggingPriority(.required, for: .horizontal)
-        button.addSubview(hosting)
-        NSLayoutConstraint.activate([
-            hosting.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            hosting.trailingAnchor.constraint(equalTo: button.trailingAnchor),
-            hosting.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-        ])
     }
 
     @objc private func togglePopover() {
         if popover.isShown {
-            isProgrammaticallyClosing = true
             popover.performClose(nil)
         } else {
             showPopover()
         }
     }
-}
 
-/// SwiftUI view that renders the tray label. SPEC §10.4: not recording
-/// = icon only; recording = `[mark] ● MM:SS`. Reads the coordinator
-/// from the environment so state changes re-render in place.
-struct TrayLabel: View {
-    @Environment(RecordingCoordinator.self) private var coordinator
+    // MARK: - Tray label (native)
 
-    var body: some View {
+    /// Re-renders the status-bar button whenever the coordinator's
+    /// observed state changes. One tick of `withObservationTracking`
+    /// fires once per state mutation; we re-arm after each fire so
+    /// the recording clock's 500 ms re-assignments all propagate.
+    /// Scheduling the re-render on a Task hop (rather than inline
+    /// inside `onChange`) avoids re-entering the observation system
+    /// mid-fire.
+    private func armTrayLabelUpdates() {
+        withObservationTracking {
+            _ = coordinator.state
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.updateTrayLabel()
+                self.armTrayLabelUpdates()
+            }
+        }
+    }
+
+    /// Writes the current state as plain `NSStatusBarButton` title +
+    /// image. Native NSStatusBar does the layout and width changes
+    /// automatically with `NSStatusItem.variableLength`, so the item
+    /// grows to accommodate the elapsed-time text when recording and
+    /// shrinks back when idle. This is the same path Zoom, Slack and
+    /// macOS's own system items use.
+    private func updateTrayLabel() {
+        guard let button = statusItem.button else { return }
+        let waveform = NSImage(
+            systemSymbolName: "waveform.circle",
+            accessibilityDescription: "Jyst"
+        )
         switch coordinator.state {
         case .recording(_, let elapsed, _):
-            HStack(spacing: 4) {
-                Image(systemName: "waveform.circle")
-                Image(systemName: "circle.fill")
-                    .foregroundStyle(.red)
-                Text(formatElapsed(elapsed))
-                    .monospacedDigit()
+            // SPEC §10.4: `[mark] ● MM:SS`. The red dot is a Unicode
+            // bullet character coloured via an attributed title;
+            // using a glyph (vs a separate NSImage) keeps the layout
+            // single-run and avoids the status button's inherent
+            // image-text spacing from drifting the dot away from
+            // the elapsed-time run.
+            button.image = waveform
+            button.imagePosition = .imageLeading
+            let elapsedText = formatElapsed(elapsed)
+            let attributed = NSMutableAttributedString(
+                string: " ● " + elapsedText,
+                attributes: [
+                    .font: NSFont.menuBarFont(ofSize: 0).monospacedDigitFont
+                ]
+            )
+            if let dotRange = attributed.string.range(of: "●") {
+                let nsRange = NSRange(dotRange, in: attributed.string)
+                attributed.addAttribute(
+                    .foregroundColor,
+                    value: NSColor.systemRed,
+                    range: nsRange
+                )
             }
-            .padding(.horizontal, 6)
+            button.attributedTitle = attributed
         default:
-            Image(systemName: "waveform.circle")
-                .padding(.horizontal, 6)
+            button.image = waveform
+            button.imagePosition = .imageOnly
+            button.title = ""
+            button.attributedTitle = NSAttributedString()
         }
+    }
+
+    // MARK: - Outside-click monitor
+
+    /// Installs a global mouse-down monitor so clicks anywhere
+    /// outside Jyst dismiss the popover. `addGlobalMonitorForEvents`
+    /// does not fire for events inside the current app, so clicks
+    /// on the status button (handled by `togglePopover`) and clicks
+    /// inside the popover (handled by `MenuRow` buttons) stay
+    /// unaffected. Removed in `popoverDidClose`.
+    private func installClickMonitor() {
+        removeClickMonitor()
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.popover.isShown {
+                    self.popover.performClose(nil)
+                }
+            }
+        }
+    }
+
+    private func removeClickMonitor() {
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            outsideClickMonitor = nil
+        }
+    }
+}
+
+extension NSFont {
+    /// Returns a version of `self` whose digits are monospaced.
+    /// Keeps all the base font's other attributes (weight, size,
+    /// system traits) so the menu-bar label still matches the rest
+    /// of the status bar visually, with just the digits locked to
+    /// equal advance.
+    fileprivate var monospacedDigitFont: NSFont {
+        let descriptor = fontDescriptor.addingAttributes([
+            .featureSettings: [
+                [
+                    NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+                    NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector,
+                ]
+            ]
+        ])
+        return NSFont(descriptor: descriptor, size: pointSize) ?? self
     }
 }
