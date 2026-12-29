@@ -27,7 +27,7 @@ import Testing
         WordTiming(text: "fox", startSeconds: 1.15, endSeconds: 1.5),
     ]
     let segments = TranscriptGrouper.group(
-        words: words, speaker: .you, pauseThreshold: 1.0
+        words: words, speaker: .you, pauseThresholdSeconds: 1.0
     )
     #expect(segments.count == 1)
     #expect(segments[0].text == "the quick brown fox")
@@ -41,7 +41,7 @@ import Testing
         WordTiming(text: "world", startSeconds: 2.0, endSeconds: 2.5),
     ]
     let segments = TranscriptGrouper.group(
-        words: words, speaker: .you, pauseThreshold: 1.0
+        words: words, speaker: .you, pauseThresholdSeconds: 1.0
     )
     #expect(segments.count == 2)
     #expect(segments[0].text == "hello")
@@ -57,7 +57,7 @@ import Testing
         WordTiming(text: "b", startSeconds: 1.5, endSeconds: 2.0),
     ]
     let segments = TranscriptGrouper.group(
-        words: words, speaker: .you, pauseThreshold: 1.0
+        words: words, speaker: .you, pauseThresholdSeconds: 1.0
     )
     #expect(segments.count == 1)
     #expect(segments[0].text == "a b")
