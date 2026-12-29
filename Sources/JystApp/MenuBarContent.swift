@@ -250,23 +250,36 @@ struct MenuRow: View {
 /// `configuration.label`, so SwiftUI's default button chrome is
 /// suppressed without needing `.plain` at the call site — the result
 /// is a rectangular highlight that mirrors `NSMenu` item appearance.
+/// Hover + press backgrounds are suppressed when the enclosing
+/// `MenuRow` has `role == .disabled` (which calls `.disabled(true)`,
+/// flipping `@Environment(\.isEnabled)` to false) — native NSMenu
+/// items don't light up on hover when they're greyed out.
 private struct MenuRowButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     @State private var isHovering = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
                 RoundedRectangle(cornerRadius: 4)
-                    .fill(
-                        configuration.isPressed
-                            ? AnyShapeStyle(HierarchicalShapeStyle.quaternary)
-                            : (isHovering
-                                ? AnyShapeStyle(HierarchicalShapeStyle.quinary)
-                                : AnyShapeStyle(Color.clear))
-                    )
+                    .fill(backgroundStyle(for: configuration))
                     .padding(.horizontal, 6)
             )
-            .onHover { isHovering = $0 }
+            .onHover { entered in
+                guard isEnabled else { return }
+                isHovering = entered
+            }
+    }
+
+    private func backgroundStyle(for configuration: Configuration) -> AnyShapeStyle {
+        guard isEnabled else { return AnyShapeStyle(Color.clear) }
+        if configuration.isPressed {
+            return AnyShapeStyle(HierarchicalShapeStyle.quaternary)
+        }
+        if isHovering {
+            return AnyShapeStyle(HierarchicalShapeStyle.quinary)
+        }
+        return AnyShapeStyle(Color.clear)
     }
 }
 

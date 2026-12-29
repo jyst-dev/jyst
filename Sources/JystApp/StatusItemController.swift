@@ -37,6 +37,12 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     /// `installClickMonitor()` for why this replaces the built-in
     /// `.transient` behavior.
     private var outsideClickMonitor: Any?
+    /// Local keyDown monitor used while the popover is shown. Fires
+    /// on Esc (keyCode 53) and closes the popover. Needed because
+    /// `.applicationDefined` disables AppKit's built-in Esc-to-close
+    /// that `.transient` would have given us. SPEC §10.5 lists Esc
+    /// as one of the three ways to close the popover.
+    private var escapeKeyMonitor: Any?
 
     init(coordinator: RecordingCoordinator) {
         self.coordinator = coordinator
@@ -80,6 +86,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             statusItemLogger.error("showPopover: no popover window after show")
         }
         installClickMonitor()
+        installEscapeKeyMonitor()
     }
 
     // MARK: - NSPopoverDelegate
@@ -100,6 +107,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     /// time out, and clears the `.nothingRecorded` one-shot flag.
     func popoverDidClose(_ notification: Notification) {
         removeClickMonitor()
+        removeEscapeKeyMonitor()
         coordinator.popoverDidDisappear()
     }
 
@@ -239,6 +247,33 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         if let monitor = outsideClickMonitor {
             NSEvent.removeMonitor(monitor)
             outsideClickMonitor = nil
+        }
+    }
+
+    /// Installs a local keyDown monitor so Esc dismisses the popover
+    /// while it is shown. Local monitors see events that the app
+    /// would otherwise handle; returning `nil` from the handler
+    /// swallows the event so SwiftUI/other responders don't also
+    /// react to it. Keycode 53 is Esc.
+    private func installEscapeKeyMonitor() {
+        removeEscapeKeyMonitor()
+        escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) {
+            [weak self] event in
+            guard let self, event.keyCode == 53 else { return event }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.popover.isShown {
+                    self.popover.performClose(nil)
+                }
+            }
+            return nil
+        }
+    }
+
+    private func removeEscapeKeyMonitor() {
+        if let monitor = escapeKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            escapeKeyMonitor = nil
         }
     }
 }
