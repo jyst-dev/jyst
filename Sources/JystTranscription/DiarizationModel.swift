@@ -53,10 +53,11 @@ public actor DiarizationModel {
 
     /// Fully-qualified on-disk path for the offline Sortformer v2.1
     /// fp16 bundle. Derived from FluidAudio's `Repo.sortformer`
-    /// folder name and `Sortformer.offlineBundle(precision:)`.
+    /// folder name (public enum, stable across patch releases) and
+    /// `Sortformer.offlineBundle(precision:)`.
     private static func modelPath() -> URL {
         cacheRoot()
-            .appendingPathComponent("diar-streaming-sortformer-coreml")
+            .appendingPathComponent(Repo.sortformer.folderName)
             .appendingPathComponent(ModelNames.Sortformer.offlineBundle(precision: .fp16))
     }
 

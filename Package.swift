@@ -122,6 +122,17 @@ let package = Package(
                 // dependency above still applies for TextNormalizer.
                 "JystTranscription",
             ],
+            resources: [
+                // Opt-in diarizer smoke/glue fixtures used by
+                // `DiarizerFixtureSmokeTests` (gated behind
+                // `JYST_DIARIZATION_TESTS=1`). Loaded via
+                // `Bundle.module`. These exercise plumbing on
+                // realistic synthetic speech, NOT diarization or
+                // ASR quality — DER/WER style assertions belong
+                // against a proper real-speech corpus (FluidAudio
+                // publishes 17.7 % DER on AMI upstream).
+                .copy("Fixtures")
+            ],
             swiftSettings: swiftSettings
         ),
         // Headless CLI for the ASR-quality test harness (SPEC §16).
