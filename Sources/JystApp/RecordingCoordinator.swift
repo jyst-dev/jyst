@@ -99,6 +99,7 @@ final class RecordingCoordinator {
     private var tickerTask: Task<Void, Never>?
     private var transcribeTask: Task<Void, Never>?
     private let speechModel = SpeechModel()
+    private let diarizationModel = DiarizationModel()
 
     /// Set to `true` when the user leaves the popover while the state
     /// is `.nothingRecorded` — the live-render (popover open through
@@ -752,16 +753,23 @@ final class RecordingCoordinator {
             return
         }
 
-        if SpeechModel.isDownloaded() {
+        if SpeechModel.isDownloaded() && DiarizationModel.isDownloaded() {
             state = .transcribing(session: finished)
             transcribeTask = Task { await runTranscribe(session: finished) }
         } else {
             state = .speechModelNeeded(
                 session: finished,
-                approximateBytes: SpeechModel.approximateDownloadBytes
+                approximateBytes: Self.combinedModelDownloadBytes
             )
         }
     }
+
+    /// Combined approximate download size for both the Parakeet ASR
+    /// bundle and the offline Sortformer diarizer bundle. SPEC §10.7's
+    /// "Speech models needed" state shows this single figure because
+    /// the two downloads happen under one gesture.
+    static let combinedModelDownloadBytes: Int64 =
+        SpeechModel.approximateDownloadBytes + DiarizationModel.approximateDownloadBytes
 
     private func runDownloadThenTranscribe(session: Session) async {
         // FluidAudio can fire many progress ticks per second. Funnel
@@ -782,10 +790,30 @@ final class RecordingCoordinator {
             }
         }
 
+        // Download the two models sequentially under a single
+        // progress bar. ASR gets the first ~86 % of the bar (its
+        // bundle is ~6× the diarizer's), the diarizer takes the
+        // remaining ~14 %. The split roughly matches on-disk sizes
+        // so the bar's speed stays visually consistent.
+        let asrFraction =
+            Double(SpeechModel.approximateDownloadBytes)
+            / Double(Self.combinedModelDownloadBytes)
         do {
             _ = try await speechModel.downloadAndLoad(
                 onProgress: { fraction in
-                    continuation.yield(fraction)
+                    continuation.yield(fraction * asrFraction)
+                })
+            // When ASR was already cached on disk, downloadAndLoad
+            // returns without firing any progress callback, so the
+            // bar would sit at 0 % through the entire ASR phase and
+            // then jump to the handoff point when the diarizer
+            // starts. Explicitly snap to `asrFraction` so the bar
+            // reflects the completed ASR half before the diarizer
+            // takes over the remaining fraction.
+            continuation.yield(asrFraction)
+            try await diarizationModel.downloadAndLoad(
+                onProgress: { fraction in
+                    continuation.yield(asrFraction + fraction * (1.0 - asrFraction))
                 })
         } catch {
             continuation.finish()
@@ -808,7 +836,7 @@ final class RecordingCoordinator {
             "laneB.pcm", isDirectory: false
         )
         let hasLaneB = FileManager.default.fileExists(atPath: laneBURL.path)
-        let transcriber = Transcriber(model: speechModel)
+        let transcriber = Transcriber(model: speechModel, diarizationModel: diarizationModel)
 
         let transcript: Transcript
         do {
@@ -825,6 +853,13 @@ final class RecordingCoordinator {
                     transcript = Transcript.merged([laneA, laneB])
                 } catch SpeechModel.Error.cacheMissing {
                     throw SpeechModel.Error.cacheMissing
+                } catch DiarizationModel.Error.cacheMissing {
+                    // Sortformer bundle went missing mid-session (user
+                    // cleared the cache, OS evicted). Same handling as
+                    // Lane A cacheMissing: propagate so the outer
+                    // catch returns to .speechModelNeeded and the user
+                    // can re-download both bundles together.
+                    throw DiarizationModel.Error.cacheMissing
                 } catch let error as CancellationError {
                     throw error
                 } catch {
@@ -838,12 +873,15 @@ final class RecordingCoordinator {
             }
         } catch is CancellationError {
             return  // state was already updated by confirmDiscardRecording
-        } catch SpeechModel.Error.cacheMissing {
-            // Rare race: the cache went away between isDownloaded()
-            // and transcribeLaneA(). Fall back to the download prompt.
+        } catch SpeechModel.Error.cacheMissing, DiarizationModel.Error.cacheMissing {
+            // Rare race: either model's cache went away between
+            // isDownloaded() and the transcribe/diarize call. Fall
+            // back to the Download prompt — it re-downloads both
+            // bundles together (whichever one is missing), matching
+            // the single-gesture UI in SPEC §10.7.
             state = .speechModelNeeded(
                 session: session,
-                approximateBytes: SpeechModel.approximateDownloadBytes
+                approximateBytes: Self.combinedModelDownloadBytes
             )
             return
         } catch {

@@ -460,20 +460,20 @@ private struct StateHeader: View {
             inlineProgress("Stopping…")
         case .speechModelNeeded(_, let bytes):
             headline(
-                "Waiting for the speech model",
+                "Waiting for the speech models",
                 subtitle:
-                    "Your recording is saved. Download the speech model (\(formatMegabytes(bytes))) to turn it into a note."
+                    "Your recording is saved. Download the speech models (\(formatMegabytes(bytes))) to turn it into a note."
             )
         case .downloadingModel(_, let progress):
             VStack(alignment: .leading, spacing: 6) {
-                Text("Downloading speech model")
+                Text("Downloading speech models")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 ProgressView(value: progress)
                 Text(
                     formatDownloadProgress(
                         fraction: progress,
-                        totalBytes: JystTranscription.SpeechModel.approximateDownloadBytes
+                        totalBytes: RecordingCoordinator.combinedModelDownloadBytes
                     )
                 )
                 .font(.caption)
