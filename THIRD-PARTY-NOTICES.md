@@ -10,7 +10,7 @@ This file lists direct code dependencies and vendored code and their licenses. *
 
 | Package | Repository | Version / Pinning | License | Used In |
 | --- | --- | --- | --- | --- |
-| FluidAudio | [`FluidInference/FluidAudio`](https://github.com/FluidInference/FluidAudio) | `from: "0.17.7"` | Apache-2.0 | `JystTranscription` — Parakeet TDT v3 ASR (CoreML) |
+| FluidAudio | [`FluidInference/FluidAudio`](https://github.com/FluidInference/FluidAudio) | `from: "0.17.7"`, traits: `["Diarizer"]` | Apache-2.0 | `JystTranscription` — Parakeet TDT v3 ASR (CoreML) and offline Sortformer v2.1 diarization (CoreML) |
 
 Apache-2.0 attribution for FluidAudio is satisfied by its `LICENSE` file bundled inside the resolved package checkout and by this notice.
 
@@ -58,3 +58,4 @@ Speech/diarization model weights downloaded at runtime may carry their own licen
 | Model | Source | Downloaded To | License |
 | --- | --- | --- | --- |
 | Parakeet TDT 0.6B v3 (CoreML) | [`FluidInference/parakeet-tdt-0.6b-v3-coreml`](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml) | FluidAudio-managed cache under `~/Library/Application Support/FluidAudio/Models/` | Verify from HF model card before public release |
+| Sortformer offline v2.1 (CoreML) | [`FluidInference/diar-streaming-sortformer-coreml`](https://huggingface.co/FluidInference/diar-streaming-sortformer-coreml) (bundle `fp16/SortformerOffline_v2.1.mlmodelc`) | FluidAudio-managed cache under `~/Library/Application Support/FluidAudio/Models/diar-streaming-sortformer-coreml/` | Sortformer is derived from NVIDIA NeMo; verify both the HF model card and the upstream NeMo license before public release |

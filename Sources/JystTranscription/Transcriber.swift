@@ -1,6 +1,12 @@
 @preconcurrency import FluidAudio
 import Foundation
 import JystCore
+import os.log
+
+private let laneBDiarizationLogger = Logger(
+    subsystem: "dev.jyst.Jyst",
+    category: "Transcriber.LaneBDiarization"
+)
 
 /// The one entry point the app uses to turn a spooled PCM file into a
 /// `Transcript`. Hides FluidAudio behind a small adapter so swapping
@@ -13,9 +19,18 @@ public actor Transcriber {
     }
 
     private let model: SpeechModel
+    private let diarizationModel: DiarizationModel?
 
-    public init(model: SpeechModel) {
+    /// `diarizationModel` is optional so Lane A-only call sites
+    /// (`jyst-headless`, `JystAsrQualityTests`) don't have to
+    /// construct a `DiarizationModel` they'll never use. When
+    /// `transcribeLaneB` runs without one, it falls back to
+    /// single-speaker `.speaker(1)` labelling (the pre-PR-B
+    /// behaviour) so tests that don't care about diarization still
+    /// pass without the Sortformer download.
+    public init(model: SpeechModel, diarizationModel: DiarizationModel? = nil) {
         self.model = model
+        self.diarizationModel = diarizationModel
     }
 
     /// Transcribes the Lane A PCM file at `pcmFile`. Returned segments
@@ -31,12 +46,47 @@ public actor Transcriber {
     /// mono **Float32 LE** — the format `JystAudio.SystemAudioRecorder`
     /// writes, because the vendored `AudioTapLib.AppAudioCapture`
     /// resampler emits Float32 (Lane A's Int16 LE comes from
-    /// `MicRecorder`'s own `AVAudioConverter`). Labels every segment
-    /// as `.speaker(1)` for now; `Speaker 1..N` diarization lands with
-    /// the Sortformer wiring PR (SPEC §7).
+    /// `MicRecorder`'s own `AVAudioConverter`).
+    ///
+    /// When a `DiarizationModel` was supplied at init, runs
+    /// Sortformer over the same samples and feeds the raw-ID
+    /// timeline + ASR word timings through `SpeakerLabeler` so each
+    /// segment is labelled `Speaker 1..N` by first-appearance order
+    /// (SPEC §7). Without a diarization model, falls back to
+    /// single-speaker `.speaker(1)` — same behaviour as before PR B.
     public func transcribeLaneB(pcmFile: URL) async throws -> Transcript {
         let samples = try PCMLoader.loadFloat32LE(from: pcmFile)
-        return try await transcribe(samples: samples, speaker: .speaker(1))
+        guard let diarizationModel else {
+            return try await transcribe(samples: samples, speaker: .speaker(1))
+        }
+        let words = try await asrWords(samples: samples)
+        // Diarize from the same sample buffer the ASR just ran over,
+        // so time axes line up to the frame. Lane B is best-effort in
+        // the coordinator; a diarization failure degrades gracefully
+        // to the single-speaker fallback so the user still gets their
+        // transcript.
+        let diarization: [DiarizationSegment]
+        do {
+            diarization = try await diarizationModel.diarize(samples: samples)
+        } catch DiarizationModel.Error.cacheMissing {
+            // Mirrors the Lane A `SpeechModel.Error.cacheMissing`
+            // rethrow (RecordingCoordinator.runTranscribe). The
+            // coordinator's outer catch routes this to the
+            // `.speechModelNeeded` state so the user can re-download;
+            // silently degrading would leave Lane B stuck on
+            // `.speaker(1)` for the rest of the session with no UI
+            // indication, even on recordings that follow a fresh
+            // download in the same app lifetime.
+            throw DiarizationModel.Error.cacheMissing
+        } catch {
+            let description = String(describing: error)
+            laneBDiarizationLogger.error(
+                "Lane B diarization failed, falling back to single-speaker: \(description, privacy: .public)"
+            )
+            diarization = []
+        }
+        let segments = SpeakerLabeler.apply(words: words, diarization: diarization)
+        return Transcript(segments: segments)
     }
 
     /// Transcribes a headered audio file (WAV or anything
@@ -67,11 +117,22 @@ public actor Transcriber {
     private func transcribe(
         samples: [Float], speaker: TranscriptSegment.Speaker
     ) async throws -> Transcript {
+        let words = try await asrWords(samples: samples)
+        let segments = TranscriptGrouper.group(words: words, speaker: speaker)
+        return Transcript(segments: segments)
+    }
+
+    /// ASR-only step: runs Parakeet TDT over `samples` and returns
+    /// the raw word timings. Lane B uses this directly so it can
+    /// feed the same timings into `SpeakerLabeler` alongside the
+    /// Sortformer diarization output, rather than discarding and
+    /// re-deriving them from a pre-grouped `Transcript`.
+    private func asrWords(samples: [Float]) async throws -> [JystCore.WordTiming] {
         // Load from cache only. The coordinator checks
         // `SpeechModel.isDownloaded()` before entering this path, so
         // falling through to a silent 630 MB download here would
         // hang the Transcribing spinner. Surfacing `cacheMissing`
-        // lets the caller resurface the Speech-model-needed state.
+        // lets the caller resurface the Speech-models-needed state.
         let manager = try await model.loadCached()
 
         var state: TdtDecoderState
@@ -88,9 +149,7 @@ public actor Transcriber {
             throw Error.transcriptionFailed(String(describing: error))
         }
 
-        let words = Self.extractWordTimings(from: result)
-        let segments = TranscriptGrouper.group(words: words, speaker: speaker)
-        return Transcript(segments: segments)
+        return Self.extractWordTimings(from: result)
     }
 
     /// Converts FluidAudio's per-token timings to our local

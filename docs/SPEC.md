@@ -209,7 +209,7 @@ Sentence case for all labels. Except for the two strings locked in §10.2 and §
 | Recording | Recording Zoom / Recording Teams + elapsed time | One row per lane: name, source, live level | **Stop** |
 | Transcribing | Transcribing | Progress, “Both lanes are being transcribed on this Mac.” | None |
 | No speech | Nothing recorded | None. The title is exact text (§10.3). Sticky for one popover view, then resets to Idle | None |
-| Speech model needed | Waiting for the speech model | “Your recording is saved. Download the speech model (`<size>`) to turn it into a note.” `<size>` is the real download size, e.g. 630 MB (§10.10). Shows progress while downloading | **Download**, Not now |
+| Speech model needed | Waiting for the speech models | “Your recording is saved. Download the speech models (`<size>`) to turn it into a note.” `<size>` is the real combined download size — the Parakeet ASR bundle plus the offline Sortformer diarizer (e.g. 830 MB, §10.10). Shows progress while downloading | **Download**, Not now |
 | Setup unfinished | Finish setting up | What is still missing, in words | **Continue setup** (opens §10.10) |
 
 - **Always at the bottom:** Notes, Copy consent notice, Settings…, Quit Jyst. Notes reveals the latest unopened note in Finder (or opens `~/Documents/Jyst` when there is no unopened note); an accent-color dot before the label marks a note the user has not yet opened. Neither Settings… nor Quit Jyst binds a shortcut — see the "No Cmd+Q binding" bullet below for Quit, and the §10.9 Settings panel for the Settings entry.

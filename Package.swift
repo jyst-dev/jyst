@@ -39,8 +39,7 @@ let package = Package(
         // default trait:
         //   - NemoTextProcessing — ~8 MB Rust staticlib for TTS/ITN
         //   - TTS — Kokoro / PocketTTS / LuxTTS and their G2P bundles
-        //   - Diarizer — Sortformer, which SPEC §7 scopes to Lane B
-        //     and a later PR will re-enable this trait for.
+        //   - Diarizer — Sortformer. Enabled since PR #42/PR B (SPEC §7).
         // All JystTranscription unit-tests live in JystCoreTests on
         // purpose: @testable import JystTranscription into a test
         // target pulls `TextNormalizer.addRule` (which still binds
@@ -51,7 +50,7 @@ let package = Package(
         .package(
             url: "https://github.com/FluidInference/FluidAudio.git",
             from: "0.17.7",
-            traits: []
+            traits: ["Diarizer"]
         ),
     ],
     targets: [
@@ -114,7 +113,15 @@ let package = Package(
         ),
         .testTarget(
             name: "JystCoreTests",
-            dependencies: ["JystCore"],
+            dependencies: [
+                "JystCore",
+                // Non-`@testable` `import JystTranscription` is fine
+                // now that the FluidAudio `Diarizer` trait is on
+                // (PR B for #42). Keep this as a plain `import`, not
+                // `@testable` — the comment on the FluidAudio
+                // dependency above still applies for TextNormalizer.
+                "JystTranscription",
+            ],
             swiftSettings: swiftSettings
         ),
         // Headless CLI for the ASR-quality test harness (SPEC §16).
