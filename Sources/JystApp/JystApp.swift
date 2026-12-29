@@ -3,12 +3,13 @@
 // This target is intentionally thin: it owns the menu-bar surface and
 // delegates everything else to JystCore and JystAudio.
 //
-// `MenuBarExtra` + `.menuBarExtraStyle(.window)` is the SwiftUI-native
-// replacement for an `NSStatusItem` + `NSHostingView` pair. It gives us
-// the popover surface SPEC §10.5 calls for, keeps the view tree pure
-// SwiftUI, and tracks the system light/dark/motion settings for free.
-// Passing a label View (rather than `systemImage:`) lets the tray widen
-// to `[mark] ● MM:SS` while recording, per SPEC §10.4.
+// The menu bar surface is hosted through AppKit (`StatusItemController`
+// → `NSStatusItem` + `NSPopover`) rather than SwiftUI's `MenuBarExtra`.
+// SwiftUI's scene has no programmatic open on macOS 14, which blocks
+// the "auto-open when a Zoom/Teams call is detected" behavior from
+// SPEC §10.5 and Issue #37. The popover content and the tray label
+// are still pure SwiftUI — see `MenuBarContent.swift` and `TrayLabel`
+// in `StatusItemController.swift`.
 //
 // The Getting Started window (SPEC §10.10) is hosted via AppKit in
 // `AppDelegate` — SwiftUI's `Window` scene does not auto-open at
@@ -21,16 +22,13 @@ import SwiftUI
 @main
 struct JystApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var coordinator = RecordingCoordinator()
 
+    // SwiftUI requires at least one Scene; Settings is empty on purpose
+    // — Jyst's "Settings…" row in the popover is still a disabled stub
+    // (SPEC §10.9 lands in a later PR). The real menu-bar surface is
+    // the AppKit `StatusItemController` set up in `AppDelegate`.
     var body: some Scene {
-        MenuBarExtra {
-            MenuBarContent()
-                .environment(coordinator)
-        } label: {
-            TrayLabel(state: coordinator.state)
-        }
-        .menuBarExtraStyle(.window)
+        Settings { EmptyView() }
     }
 }
 
@@ -42,6 +40,8 @@ struct JystApp: App {
 /// relaunching — see `CONTRIBUTING.md`.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let coordinator = RecordingCoordinator()
+    private var statusItemController: StatusItemController?
     private var onboardingWindow: NSWindow?
     private var onboardingCoordinator: OnboardingCoordinator?
     private var activationTask: Task<Void, Never>?
@@ -53,6 +53,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // because the bundle ships no AppIcon.appiconset. A proper
         // multi-size AppIcon arrives with the release-signing PR.
         NSApplication.shared.applicationIconImage = Self.drawJystMark(size: 512)
+
+        let controller = StatusItemController(coordinator: coordinator)
+        statusItemController = controller
+        // `RecordingCoordinator.init` starts the call-activity monitor
+        // before this delegate method runs. Setting
+        // `onShouldPresentPopover` consumes any pending open signal
+        // the monitor emitted before the callback was wired — the
+        // coordinator buffers it specifically for this case. See the
+        // `onShouldPresentPopover` docstring for why.
+        coordinator.onShouldPresentPopover = { [weak controller] in
+            controller?.showPopover()
+        }
 
         let completed =
             UserDefaults.standard.bool(forKey: OnboardingCoordinator.onboardingCompletedKey)
@@ -158,33 +170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         onboardingWindow = nil
         NSApplication.shared.setActivationPolicy(.accessory)
         // TODO: SPEC §10.10 — after Done the popover should open
-        // once so the user sees where Jyst lives. `MenuBarExtra` on
-        // macOS 14 has no programmatic-open API; follow-up PR will
-        // either refactor to `NSStatusItem` or route through a cross-
-        // module signal to toggle the popover's visibility here.
-    }
-}
-
-/// Menu-bar item view. SPEC §10.4:
-/// - Not recording: icon only (placeholder SF Symbol until the branded
-///   mark SVG lands in the release-prep PR).
-/// - Recording: `[mark] ● MM:SS`. The mark stays to the left of the dot;
-///   the dot is system red and steady (no blink).
-private struct TrayLabel: View {
-    let state: RecordingCoordinator.UIState
-
-    var body: some View {
-        switch state {
-        case .recording(_, let elapsed, _):
-            HStack(spacing: 4) {
-                Image(systemName: "waveform.circle")
-                Image(systemName: "circle.fill")
-                    .foregroundStyle(.red)
-                Text(formatElapsed(elapsed))
-                    .monospacedDigit()
-            }
-        default:
-            Image(systemName: "waveform.circle")
-        }
+        // once so the user sees where Jyst lives. Infrastructure is
+        // now in place (`statusItemController?.showPopover()`); a
+        // follow-up PR will wire it from a Done-specific callback on
+        // `OnboardingCoordinator`, distinguishing it from a red-button
+        // close so the popover does not open after a cancel.
     }
 }

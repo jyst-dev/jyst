@@ -9,6 +9,7 @@
 
 import AppKit
 import Foundation
+import JystAppCore
 import JystAudio
 import JystCore
 import JystTranscription
@@ -99,18 +100,48 @@ final class RecordingCoordinator {
     /// Live power-assertion monitor task, started in `init()` and
     /// cancelled when the coordinator deinits.
     private var callActivityTask: Task<Void, Never>?
-    /// The call instance (if any) currently surfaced to the UI or
-    /// otherwise known to be in flight. Kept so `recordDetectedCall()`
-    /// can mark it dismissed by ID if the user races it, and so a
-    /// transition to `.none` only clears UI that matches the current
-    /// instance.
-    private var activeCallInstance: CallActivityMonitor.CallActivity.Instance?
-    /// Call IDs the user has clicked "Not now" on. Entries are cleared
-    /// when the monitor reports the call has ended, so a new call
-    /// (new callID — different pid or different assertion start time)
-    /// re-prompts. SPEC §10.5: "Not now on a detected call dismisses
-    /// the prompt for that call only."
-    private var dismissedCallIDs: Set<String> = []
+    /// Carry-state owned by `CallDetectionReducer`. Holds the current
+    /// active call instance (if any) and the set of call ids the user
+    /// has clicked **Not now** on. Mirrors the reducer; every reducer
+    /// transition returns the new value. The reducer, not this file,
+    /// documents the lifecycle of each field.
+    private var callDetection = CallDetectionReducer.State()
+    /// The call-detection-relevant projection of `state`. Used as the
+    /// facet input to every reducer method.
+    private var callFacet: CallDetectionReducer.CurrentFacet {
+        switch state {
+        case .idle: return .idle
+        case .callDetected(let bundleIdentifier):
+            return .callDetected(bundleIdentifier: bundleIdentifier)
+        default: return .busy
+        }
+    }
+
+    /// Fires when the coordinator wants the menu-bar popover opened —
+    /// wired by `AppDelegate` to `StatusItemController.showPopover()`.
+    /// Called on every fresh entry to `.callDetected` (from any
+    /// non-`.callDetected` state), so a user who has Zoom fullscreened
+    /// sees the prompt without having to find the menu-bar item.
+    /// Idempotent at the controller level: `showPopover()` is a no-op
+    /// if the popover is already shown.
+    ///
+    /// Buffers a pending open through `didSet` for the launch-time
+    /// race: the call-activity monitor starts inside `init` and can
+    /// yield `.active` after `AppDelegate.applicationDidFinishLaunching`
+    /// returns but before this callback is wired. Without the buffer,
+    /// the first auto-open for a call already in progress at launch
+    /// is dropped on the floor.
+    var onShouldPresentPopover: (@MainActor () -> Void)? {
+        didSet {
+            if pendingPopoverOpen, let callback = onShouldPresentPopover {
+                pendingPopoverOpen = false
+                callback()
+            }
+        }
+    }
+    /// True when `shouldOpenPopover` fired before `onShouldPresentPopover`
+    /// was wired. Consumed in `onShouldPresentPopover.didSet`.
+    private var pendingPopoverOpen = false
 
     private static let latestUnreadNoteDefaultsKey = "dev.jyst.latestUnreadNoteURL"
 
@@ -161,55 +192,24 @@ final class RecordingCoordinator {
         }
     }
 
-    /// State-machine edge for a monitor transition. Only acts on
-    /// `.idle` ↔ `.callDetected` edges — an in-flight recording or
-    /// transcribe is never interrupted by the monitor.
+    /// State-machine edge for a monitor transition. Delegates to the
+    /// pure `CallDetectionReducer`; this method is the UIState-side
+    /// adapter. SPEC §10.5: only `.idle ↔ .callDetected` edges are
+    /// driven; an in-flight recording or transcribe is never
+    /// interrupted by the monitor.
     private func handle(activity: CallActivityMonitor.CallActivity) {
-        switch activity {
-        case .active(let instance):
-            activeCallInstance = instance
-            // Suppress a re-prompt the user already dismissed for
-            // this specific call instance. The dismissal set is
-            // kept across direct `.active(A) → .active(B)`
-            // transitions because the monitor reports only the
-            // single winning call per poll — if a user is in both
-            // Zoom and Teams and has dismissed both, we must not
-            // forget either when the winner flips between polls.
-            // The set is cleared on `.none` below.
-            guard !dismissedCallIDs.contains(instance.callID) else { return }
-            // Only promote to the prompt from idle or from an
-            // existing prompt. Recording / stopping / transcribing
-            // all take priority per §10.5 ("A new recording always
-            // takes priority"); the end-of-flow helpers re-check
-            // `activeCallInstance` when they settle back to idle,
-            // so a call that started mid-recording still prompts
-            // once the user clicks Stop.
-            switch state {
-            case .idle, .callDetected:
-                state = .callDetected(bundleIdentifier: instance.bundleIdentifier)
-            default:
-                break
-            }
-
-        case .none:
-            // No call means no dismissals matter — this clears any
-            // ids left by direct `.active(A) → .active(B)` flips
-            // too, so the set stays bounded.
-            activeCallInstance = nil
-            dismissedCallIDs.removeAll()
-            if case .callDetected = state {
-                state = .idle
-            }
-        }
+        apply(
+            CallDetectionReducer.apply(
+                activity: activity, facet: callFacet, state: callDetection))
     }
 
     /// User clicked **Not now** on `.callDetected`. Dismiss the
     /// prompt for this specific call only — if the call ends and a
     /// new one begins (new `callID`), the prompt returns.
     func dismissDetectedCall() {
-        guard case .callDetected = state, let instance = activeCallInstance else { return }
-        dismissedCallIDs.insert(instance.callID)
-        state = .idle
+        apply(
+            CallDetectionReducer.dismissingDetectedCall(
+                facet: callFacet, state: callDetection))
     }
 
     /// Adds the currently-active call's id to the dismissal set, so
@@ -219,8 +219,7 @@ final class RecordingCoordinator {
     /// they are already finishing. A manual Start with no active
     /// call is a no-op.
     private func dismissActiveCallForThisSession() {
-        guard let instance = activeCallInstance else { return }
-        dismissedCallIDs.insert(instance.callID)
+        callDetection = CallDetectionReducer.startingManually(state: callDetection)
     }
 
     /// Returns to the resting UI state at the end of a user flow
@@ -235,12 +234,28 @@ final class RecordingCoordinator {
     /// always takes priority" explicitly reads the other direction;
     /// SPEC does not say to drop the prompt for the next call).
     private func settleAfterFlow() {
-        if let instance = activeCallInstance,
-            !dismissedCallIDs.contains(instance.callID)
-        {
-            state = .callDetected(bundleIdentifier: instance.bundleIdentifier)
-        } else {
+        apply(CallDetectionReducer.settleAfterFlow(state: callDetection))
+    }
+
+    /// Applies a reducer `Transition` back to the coordinator —
+    /// updates carry-state, flips UIState per the facet change, and
+    /// fires the popover-open callback when asked.
+    private func apply(_ transition: CallDetectionReducer.Transition) {
+        callDetection = transition.newState
+        switch transition.facetChange {
+        case .none:
+            break
+        case .toIdle:
             state = .idle
+        case .toCallDetected(let bundleIdentifier):
+            state = .callDetected(bundleIdentifier: bundleIdentifier)
+        }
+        if transition.shouldOpenPopover {
+            if let callback = onShouldPresentPopover {
+                callback()
+            } else {
+                pendingPopoverOpen = true
+            }
         }
     }
 
@@ -252,7 +267,7 @@ final class RecordingCoordinator {
         case .idle, .nothingRecorded:
             dismissActiveCallForThisSession()
             state = .requestingPermission
-            Task { [bundleID = activeCallInstance?.bundleIdentifier] in
+            Task { [bundleID = callDetection.activeCallInstance?.bundleIdentifier] in
                 await runStartFlow(detectedBundleID: bundleID)
             }
         case .callDetected:
@@ -264,13 +279,13 @@ final class RecordingCoordinator {
             // "Recording Zoom"/"Recording Teams" header.
             dismissActiveCallForThisSession()
             state = .requestingPermission
-            Task { [bundleID = activeCallInstance?.bundleIdentifier] in
+            Task { [bundleID = callDetection.activeCallInstance?.bundleIdentifier] in
                 await runStartFlow(detectedBundleID: bundleID)
             }
         case .permissionDenied, .systemAudioRecordingDenied:
             dismissActiveCallForThisSession()
             state = .requestingPermission
-            Task { [bundleID = activeCallInstance?.bundleIdentifier] in
+            Task { [bundleID = callDetection.activeCallInstance?.bundleIdentifier] in
                 await runStartFlow(detectedBundleID: bundleID)
             }
         case .recording:
@@ -308,15 +323,29 @@ final class RecordingCoordinator {
         }
     }
 
-    /// Called when the menu-bar popover disappears. If we are parked
-    /// in `.nothingRecorded`, record that the user has seen the
-    /// notice so the next appearance can reset to Idle. This handles
-    /// both the "popover open across the stop+transcribe flow" case
-    /// and the "popover opened after the fact" case with a single
-    /// one-shot flag.
+    /// Called from SwiftUI `.onDisappear` on every popover close —
+    /// including programmatic closes from toggling the status button.
+    /// Deliberately narrow: only records that `.nothingRecorded` has
+    /// been seen so the next appearance can reset to Idle. The
+    /// implicit Not-now on a `.callDetected` close is handled in
+    /// `popoverWasDismissedByUser()` instead, which the controller
+    /// gates so toggling the status button to peek-and-hide does not
+    /// get interpreted as a dismissal.
     func popoverDidDisappear() {
         if case .nothingRecorded = state {
             nothingRecordedShown = true
+        }
+    }
+
+    /// Called from `StatusItemController` via `NSPopoverDelegate`
+    /// only when the popover was closed by the user clicking outside
+    /// it or pressing Esc — *not* when it was closed programmatically
+    /// (status-item toggle, `showOnboarding` tear-down, etc.). SPEC
+    /// §10.5: a user-dismissed close while the prompt is up counts
+    /// as **Not now** for that call only.
+    func popoverWasDismissedByUser() {
+        if case .callDetected = state {
+            dismissDetectedCall()
         }
     }
 
