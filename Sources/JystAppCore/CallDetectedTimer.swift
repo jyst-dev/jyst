@@ -47,8 +47,11 @@ public enum CallDetectedTimer {
     public static func apply(event: Event, to state: State) -> State {
         switch (event, state) {
         case (.startFresh(let n), _):
-            precondition(n > 0, "startFresh needs a positive totalSeconds")
-            return .running(remainingSeconds: n)
+            // `startFresh(0)` or a negative value means "no time left",
+            // which is semantically `.expired`. Avoids a trap in the
+            // public reducer if a future call site forgets to clamp
+            // (settings UI, scripting the reducer directly, tests).
+            return n > 0 ? .running(remainingSeconds: n) : .expired
 
         case (.tickOneSecond, .running(let n)):
             let next = n - 1

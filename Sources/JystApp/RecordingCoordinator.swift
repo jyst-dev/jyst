@@ -397,16 +397,32 @@ final class RecordingCoordinator {
     /// and cancels it whenever we leave `.callDetected` by any path
     /// (Record → `.requestingPermission`, monitor → `.idle`, etc.).
     private func handleStateTransition(from old: UIState, to new: UIState) {
-        let oldIsCallDetected: Bool
-        if case .callDetected = old { oldIsCallDetected = true } else { oldIsCallDetected = false }
-        let newIsCallDetected: Bool
-        if case .callDetected = new { newIsCallDetected = true } else { newIsCallDetected = false }
+        let oldBundle: String?
+        if case .callDetected(let bundle) = old { oldBundle = bundle } else { oldBundle = nil }
+        let newBundle: String?
+        if case .callDetected(let bundle) = new { newBundle = bundle } else { newBundle = nil }
 
-        if oldIsCallDetected && !newIsCallDetected {
+        switch (oldBundle, newBundle) {
+        case (.some, .none):
             applyCallDetectedTimerEvent(.cancel)
-        } else if !oldIsCallDetected && newIsCallDetected && isPopoverVisible {
-            applyCallDetectedTimerEvent(
-                .startFresh(totalSeconds: Self.configuredCallDetectedTimeoutSeconds()))
+        case (.none, .some):
+            if isPopoverVisible {
+                applyCallDetectedTimerEvent(
+                    .startFresh(totalSeconds: Self.configuredCallDetectedTimeoutSeconds()))
+            }
+        case (.some(let oldID), .some(let newID)) where oldID != newID:
+            // Direct call switch (e.g. Zoom → Teams while the popover
+            // is open on the old prompt). Treat as a brand-new prompt
+            // so the countdown restarts from the configured full
+            // timeout instead of inheriting the outgoing call's
+            // remaining seconds — otherwise the new prompt could
+            // auto-dismiss within a handful of seconds.
+            if isPopoverVisible {
+                applyCallDetectedTimerEvent(
+                    .startFresh(totalSeconds: Self.configuredCallDetectedTimeoutSeconds()))
+            }
+        default:
+            break
         }
     }
 

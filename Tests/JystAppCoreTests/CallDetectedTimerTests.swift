@@ -39,6 +39,18 @@ struct CallDetectedTimerTests {
         #expect(s == .running(remainingSeconds: 30))
     }
 
+    @Test("startFresh with zero seconds short-circuits to expired (no trap)")
+    func startFreshZeroSecondsExpires() {
+        let s = Timer.apply(event: .startFresh(totalSeconds: 0), to: .idle)
+        #expect(s == .expired)
+    }
+
+    @Test("startFresh with negative seconds short-circuits to expired (no trap)")
+    func startFreshNegativeSecondsExpires() {
+        let s = Timer.apply(event: .startFresh(totalSeconds: -5), to: .idle)
+        #expect(s == .expired)
+    }
+
     // MARK: - tickOneSecond
 
     @Test("tick from running decrements by one")
