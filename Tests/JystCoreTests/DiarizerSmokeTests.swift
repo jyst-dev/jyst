@@ -1,8 +1,9 @@
 // PR B smoke test for Lane B diarization (Issue #42).
 //
 // This test is OPT-IN behind `JYST_DIARIZATION_TESTS=1` because it
-// needs the ~100 MB offline Sortformer v2.1 model loaded locally
-// (`DiarizationModel.isDownloaded() == true`). It does NOT validate
+// needs the ~200 MB offline Sortformer v2.1 model loaded locally
+// (see `DiarizationModel.approximateDownloadBytes` for the current
+// figure). It does NOT validate
 // diarization *quality* — FluidAudio already does that against AMI
 // (17.7 % DER published upstream) and ships a
 // `diarization-benchmark --auto-download` CLI for anyone who wants
@@ -25,6 +26,19 @@ import Foundation
 import JystCore
 import JystTranscription
 import Testing
+import os
+
+/// Thread-safe mutable Int for tracking the last-printed decade
+/// from the download-progress callback (the callback is `@Sendable`
+/// and may fire from arbitrary queues).
+private final class LockedInt: @unchecked Sendable {
+    private let lock = OSAllocatedUnfairLock<Int>(initialState: -1)
+    init(_ initial: Int) { lock.withLock { $0 = initial } }
+    var value: Int {
+        get { lock.withLock { $0 } }
+        set { lock.withLock { $0 = newValue } }
+    }
+}
 
 @Suite(
     "Diarizer smoke (opt-in)",
@@ -32,37 +46,48 @@ import Testing
 struct DiarizerSmokeTests {
     @Test
     func processCompleteEndToEnd() async throws {
-        guard DiarizationModel.isDownloaded() else {
-            Issue.record(
-                Comment(
-                    rawValue:
-                        "Sortformer model not downloaded; run the app once and click Download, "
-                        + "or pre-populate ~/Library/Application Support/FluidAudio/Models/"
-                        + "diar-streaming-sortformer-coreml/."
-                )
-            )
-            return
+        // Opt-in via the suite's env-var gate also implicitly opts in
+        // to a one-time Sortformer download (~200 MB) if the cache is
+        // empty. Downloads straight into FluidAudio's cache; after
+        // this first run every subsequent invocation is fast.
+        let model = DiarizationModel()
+        if !DiarizationModel.isDownloaded() {
+            print("Sortformer model not cached; downloading once…")
+            // Track the last-printed decade so we neither re-print
+            // the same bucket on sub-percent callback bursts nor skip
+            // one when the fraction jumps past a boundary.
+            let lastDecade = LockedInt(-1)
+            try await model.downloadAndLoad { fraction in
+                let decade = Int(fraction * 100) / 10
+                if decade > lastDecade.value {
+                    lastDecade.value = decade
+                    print("  Sortformer download: \(decade * 10) %")
+                }
+            }
         }
 
         let samples = Self.makeSyntheticMultiSpeakerSamples()
-        let diarization = try await DiarizationModel().diarize(samples: samples)
+        let diarization = try await model.diarize(samples: samples)
 
         // Sortformer is a *speech* diarizer and we feed it pure sine
-        // waves, so an empty finalized timeline is a plausible
-        // upstream result (not a Jyst-glue regression). Record a
-        // warning and skip — the glue we need to validate (end-to-end
-        // call, model-cache path, mapping into `DiarizationSegment`)
-        // has already succeeded by this point.
-        guard !diarization.isEmpty else {
-            Issue.record(
-                Comment(
-                    rawValue:
-                        "Sortformer returned zero finalized segments for the sine-wave buffer. "
-                        + "Not a Jyst-glue regression — upstream behaviour on non-speech audio."
-                )
-            )
-            return
+        // waves, so an empty finalized timeline is the *expected*
+        // upstream result. Mark it as `withKnownIssue` so the test
+        // still passes today but any future regression that returns
+        // non-empty segments (or breaks the empty-input path) is
+        // still flagged. Keeps the sine-wave smoke live as an
+        // advisory — it doesn't rely on `DiarizerFixtureSmokeTests`
+        // being present / cached as the sole backstop.
+        withKnownIssue(
+            Comment(
+                rawValue:
+                    "Sortformer returns zero finalized segments on non-speech audio. "
+                    + "Expected upstream behaviour; fixture test is the real-speech backstop."
+            ),
+            isIntermittent: false
+        ) {
+            #expect(!diarization.isEmpty, "Sortformer returned zero segments on sine waves")
         }
+        guard !diarization.isEmpty else { return }
 
         // Sortformer's numSpeakers cap is 4, so the output can't
         // exceed that.
