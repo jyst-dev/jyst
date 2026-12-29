@@ -13,8 +13,10 @@
 		700000000000000000000004 /* JystCore in Frameworks */ = {isa = PBXBuildFile; productRef = 900000000000000000000002 /* JystCore */; };
 		700000000000000000000005 /* RecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000003 /* RecordingCoordinator.swift */; };
 		700000000000000000000006 /* JystTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = 900000000000000000000003 /* JystTranscription */; };
+		70000000000000000000000A /* JystAppCore in Frameworks */ = {isa = PBXBuildFile; productRef = 900000000000000000000004 /* JystAppCore */; };
 		700000000000000000000007 /* OnboardingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000004 /* OnboardingCoordinator.swift */; };
 		700000000000000000000008 /* OnboardingWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000005 /* OnboardingWindow.swift */; };
+		700000000000000000000009 /* StatusItemController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000006 /* StatusItemController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -24,6 +26,7 @@
 		600000000000000000000003 /* RecordingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCoordinator.swift; sourceTree = "<group>"; };
 		600000000000000000000004 /* OnboardingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingCoordinator.swift; sourceTree = "<group>"; };
 		600000000000000000000005 /* OnboardingWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingWindow.swift; sourceTree = "<group>"; };
+		600000000000000000000006 /* StatusItemController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusItemController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -34,6 +37,7 @@
 				700000000000000000000003 /* JystAudio in Frameworks */,
 				700000000000000000000004 /* JystCore in Frameworks */,
 				700000000000000000000006 /* JystTranscription in Frameworks */,
+				70000000000000000000000A /* JystAppCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -64,6 +68,7 @@
 				600000000000000000000003 /* RecordingCoordinator.swift */,
 				600000000000000000000004 /* OnboardingCoordinator.swift */,
 				600000000000000000000005 /* OnboardingWindow.swift */,
+				600000000000000000000006 /* StatusItemController.swift */,
 			);
 			name = JystApp;
 			path = Sources/JystApp;
@@ -89,6 +94,7 @@
 				900000000000000000000001 /* JystAudio */,
 				900000000000000000000002 /* JystCore */,
 				900000000000000000000003 /* JystTranscription */,
+				900000000000000000000004 /* JystAppCore */,
 			);
 			productName = JystApp;
 			productReference = 300000000000000000000001 /* Jyst.app */;
@@ -150,6 +156,7 @@
 				700000000000000000000005 /* RecordingCoordinator.swift in Sources */,
 				700000000000000000000007 /* OnboardingCoordinator.swift in Sources */,
 				700000000000000000000008 /* OnboardingWindow.swift in Sources */,
+				700000000000000000000009 /* StatusItemController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -350,6 +357,10 @@
 		900000000000000000000003 /* JystTranscription */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = JystTranscription;
+		};
+		900000000000000000000004 /* JystAppCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = JystAppCore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -29,6 +29,7 @@ let package = Package(
     ],
     products: [
         .library(name: "JystAudio", targets: ["JystAudio"]),
+        .library(name: "JystAppCore", targets: ["JystAppCore"]),
         .library(name: "JystCore", targets: ["JystCore"]),
         .library(name: "JystTranscription", targets: ["JystTranscription"]),
     ],
@@ -59,6 +60,18 @@ let package = Package(
             dependencies: [
                 .product(name: "AudioTapLib", package: "AudioTapLib")
             ],
+            swiftSettings: swiftSettings
+        ),
+        // UI state machines that `Sources/JystApp/` hosts behind the
+        // menu-bar surface. Lives in SwiftPM so the pieces are unit-
+        // testable — `Sources/JystApp/` itself is Xcode-only per
+        // CLAUDE.md and unreachable from `swift test`. CLAUDE.md
+        // "Module boundaries" asks JystAudio to stay free of UI
+        // concerns; anything that is a projection of `UIState` goes
+        // here instead.
+        .target(
+            name: "JystAppCore",
+            dependencies: ["JystAudio"],
             swiftSettings: swiftSettings
         ),
         .target(
@@ -92,6 +105,11 @@ let package = Package(
                 // ScenarioTests.
                 .copy("ScenarioFixtures")
             ],
+            swiftSettings: swiftSettings
+        ),
+        .testTarget(
+            name: "JystAppCoreTests",
+            dependencies: ["JystAppCore"],
             swiftSettings: swiftSettings
         ),
         .testTarget(
