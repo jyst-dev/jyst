@@ -91,6 +91,22 @@ public final class ChannelSignalMonitor: @unchecked Sendable {
 
     // MARK: - State query
 
+    /// Seconds since the most recent signal on EITHER lane. Used by
+    /// SPEC §6.3's dual auto-stop — when this exceeds the user-chosen
+    /// "Stop after silence" setting, `RecordingCoordinator` ends the
+    /// session. Lane B is ignored when `laneBApplicable` is false, so
+    /// a Lane A-only session still auto-stops on Lane A silence alone.
+    /// When neither lane has recorded signal yet, counts from
+    /// `startedAt` — so a session that starts with the mic muted
+    /// doesn't record forever.
+    public func timeSinceLastSignalEitherLane(at now: Date = Date()) -> TimeInterval {
+        let (lastA, lastB) = lock.withLock { (_lastLaneASignal, _lastLaneBSignal) }
+        var most: Date = startedAt
+        if let lastA, lastA > most { most = lastA }
+        if laneBApplicable, let lastB, lastB > most { most = lastB }
+        return now.timeIntervalSince(most)
+    }
+
     /// Computes the current per-lane health. Pure function of the
     /// recorded timestamps and `now` — safe to call repeatedly from a
     /// 1 Hz ticker without state churn.

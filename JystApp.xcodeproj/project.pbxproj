@@ -17,6 +17,7 @@
 		700000000000000000000007 /* OnboardingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000004 /* OnboardingCoordinator.swift */; };
 		700000000000000000000008 /* OnboardingWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000005 /* OnboardingWindow.swift */; };
 		700000000000000000000009 /* StatusItemController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000006 /* StatusItemController.swift */; };
+		70000000000000000000000B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000007 /* SettingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -27,6 +28,7 @@
 		600000000000000000000004 /* OnboardingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingCoordinator.swift; sourceTree = "<group>"; };
 		600000000000000000000005 /* OnboardingWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingWindow.swift; sourceTree = "<group>"; };
 		600000000000000000000006 /* StatusItemController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusItemController.swift; sourceTree = "<group>"; };
+		600000000000000000000007 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -69,6 +71,7 @@
 				600000000000000000000004 /* OnboardingCoordinator.swift */,
 				600000000000000000000005 /* OnboardingWindow.swift */,
 				600000000000000000000006 /* StatusItemController.swift */,
+				600000000000000000000007 /* SettingsView.swift */,
 			);
 			name = JystApp;
 			path = Sources/JystApp;
@@ -157,6 +160,7 @@
 				700000000000000000000007 /* OnboardingCoordinator.swift in Sources */,
 				700000000000000000000008 /* OnboardingWindow.swift in Sources */,
 				700000000000000000000009 /* StatusItemController.swift in Sources */,
+				70000000000000000000000B /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

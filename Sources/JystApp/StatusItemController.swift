@@ -89,6 +89,15 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         installEscapeKeyMonitor()
     }
 
+    /// Closes the popover programmatically. No-op if not shown. Used
+    /// by the "Settings…" row: the Settings window takes focus but
+    /// the popover's `.applicationDefined` behaviour doesn't dismiss
+    /// it on another window activation, so we close it explicitly.
+    func closePopover() {
+        guard popover.isShown else { return }
+        popover.performClose(nil)
+    }
+
     // MARK: - NSPopoverDelegate
 
     /// Fires every time the popover appears. Routes to

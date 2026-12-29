@@ -183,4 +183,41 @@ struct ChannelSignalMonitorTests {
         #expect(state.laneA == .silent)
         #expect(state.laneB == .hasSignal)
     }
+
+    // MARK: - Dual auto-stop (SPEC §6.3)
+
+    @Test func timeSinceLastSignalFallsBackToSessionStartWhenNoAudio() {
+        let monitor = ChannelSignalMonitor(laneBApplicable: true, startedAt: Self.start)
+        // No pushes ever — counts from session start.
+        let twenty = Self.start.addingTimeInterval(20)
+        #expect(monitor.timeSinceLastSignalEitherLane(at: twenty) == 20)
+    }
+
+    @Test func timeSinceLastSignalTracksMostRecentAcrossLanes() {
+        let monitor = ChannelSignalMonitor(laneBApplicable: true, startedAt: Self.start)
+        // Lane A has signal at t=5, Lane B at t=10. The newer wins.
+        pushLaneA(monitor, rms: Self.threshold * 10, at: Self.start.addingTimeInterval(5))
+        pushLaneB(monitor, rms: Self.threshold * 10, at: Self.start.addingTimeInterval(10))
+        let elapsed = monitor.timeSinceLastSignalEitherLane(
+            at: Self.start.addingTimeInterval(70))
+        #expect(elapsed == 60)
+    }
+
+    @Test func timeSinceLastSignalIgnoresLaneBWhenNotApplicable() {
+        let monitor = ChannelSignalMonitor(laneBApplicable: false, startedAt: Self.start)
+        // Lane B push would be newer, but Lane B is not applicable so
+        // it is ignored — a lane-A-only session can still auto-stop.
+        pushLaneA(monitor, rms: Self.threshold * 10, at: Self.start.addingTimeInterval(5))
+        pushLaneB(monitor, rms: Self.threshold * 10, at: Self.start.addingTimeInterval(50))
+        let elapsed = monitor.timeSinceLastSignalEitherLane(
+            at: Self.start.addingTimeInterval(70))
+        #expect(elapsed == 65)  // 70 - 5, Lane B at 50 ignored
+    }
+
+    @Test func timeSinceLastSignalIsZeroImmediatelyAfterPush() {
+        let monitor = ChannelSignalMonitor(laneBApplicable: true, startedAt: Self.start)
+        let t = Self.start.addingTimeInterval(42)
+        pushLaneA(monitor, rms: Self.threshold * 10, at: t)
+        #expect(monitor.timeSinceLastSignalEitherLane(at: t) == 0)
+    }
 }
