@@ -5,7 +5,7 @@ import Foundation
 /// FluidAudio's ASR returns per-token / per-word timings, not
 /// per-utterance segments. SPEC §9.3 renders one line per utterance,
 /// so we need to decide where to split. v0.1.0 uses a simple
-/// pause-length heuristic: a gap larger than `pauseThreshold`
+/// pause-length heuristic: a gap larger than `pauseThresholdSeconds`
 /// between the previous word's end and the next word's start opens a
 /// new segment. That matches how English speakers naturally pause
 /// between sentences and keeps the algorithm testable without ASR.
@@ -21,7 +21,7 @@ public enum TranscriptGrouper {
     public static func group(
         words: [WordTiming],
         speaker: TranscriptSegment.Speaker,
-        pauseThreshold: TimeInterval = defaultPauseThresholdSeconds
+        pauseThresholdSeconds: TimeInterval = defaultPauseThresholdSeconds
     ) -> [TranscriptSegment] {
         guard !words.isEmpty else { return [] }
 
@@ -30,7 +30,7 @@ public enum TranscriptGrouper {
 
         for word in words.dropFirst() {
             let gap = word.startSeconds - (current.last?.endSeconds ?? word.startSeconds)
-            if gap > pauseThreshold {
+            if gap > pauseThresholdSeconds {
                 segments.append(Self.segment(from: current, speaker: speaker))
                 current = [word]
             } else {
