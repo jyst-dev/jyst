@@ -76,7 +76,22 @@ let package = Package(
         ),
         .testTarget(
             name: "JystAudioTests",
-            dependencies: ["JystAudio"],
+            dependencies: [
+                "JystAudio",
+                // CannedPCMLaneBRecorder imports AudioTapLib for
+                // LiveAudioSink / LiveAudioBuffer. The import also
+                // resolves transitively through JystAudio today, but
+                // making it explicit guards against a future
+                // toolchain that promotes transitive imports to a
+                // warning (`-Werror` would fail precheck).
+                .product(name: "AudioTapLib", package: "AudioTapLib"),
+            ],
+            resources: [
+                // SPEC §16.2 scenario fixtures — committed raw PCM
+                // read via Bundle.module by RecordingCoordinator-
+                // ScenarioTests.
+                .copy("ScenarioFixtures")
+            ],
             swiftSettings: swiftSettings
         ),
         .testTarget(

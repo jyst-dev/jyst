@@ -69,9 +69,19 @@ final class RecordingCoordinator {
     /// never leaks into a fresh session's early frames.
     private(set) var laneHealth: ChannelSignalMonitor.State = .healthyBothLanes
 
-    private var recorder: MicRecorder?
-    private var systemAudioRecorder: SystemAudioRecorder?
+    private var recorder: LaneARecording?
+    private var systemAudioRecorder: LaneBRecording?
     private var signalMonitor: ChannelSignalMonitor?
+
+    /// Factory for the Lane A recorder. Production = builds a
+    /// `MicRecorder`; tests inject a canned-PCM fake.
+    private let laneAFactory: @Sendable (URL, String?) -> LaneARecording
+    /// Factory for the Lane B recorder. Production = builds a
+    /// `SystemAudioRecorder`; tests inject a canned-PCM fake.
+    private let laneBFactory: @Sendable (CallTargetDetector.Target, URL) -> LaneBRecording
+    /// CoreAudio routing reader. Production = `.system`; tests inject
+    /// a scripted route to drive SPEC §6.5's picker deterministically.
+    private let routing: AudioRouting
     private var session: Session?
     private var tickerTask: Task<Void, Never>?
     private var transcribeTask: Task<Void, Never>?
@@ -104,7 +114,19 @@ final class RecordingCoordinator {
 
     private static let latestUnreadNoteDefaultsKey = "dev.jyst.latestUnreadNoteURL"
 
-    init() {
+    init(
+        laneAFactory: @escaping @Sendable (URL, String?) -> LaneARecording = { outputURL, uid in
+            MicRecorder(outputURL: outputURL, preferredInputDeviceUID: uid)
+        },
+        laneBFactory: @escaping @Sendable (CallTargetDetector.Target, URL) -> LaneBRecording = {
+            target, outputURL in
+            SystemAudioRecorder(target: target, outputURL: outputURL)
+        },
+        routing: AudioRouting = .system
+    ) {
+        self.laneAFactory = laneAFactory
+        self.laneBFactory = laneBFactory
+        self.routing = routing
         if let path = UserDefaults.standard.string(forKey: Self.latestUnreadNoteDefaultsKey),
             FileManager.default.fileExists(atPath: path)
         {
@@ -434,9 +456,9 @@ final class RecordingCoordinator {
             // picker says `.preferredBuiltInForBluetoothHeadset`.
             let preferredUID = resolvePreferredInputDeviceUID()
 
-            let newRecorder = MicRecorder(
-                outputURL: store.laneAURL(for: newSession),
-                preferredInputDeviceUID: preferredUID
+            let newRecorder = laneAFactory(
+                store.laneAURL(for: newSession),
+                preferredUID
             )
 
             // Lane B is best-effort. Peek at the detector *before*
@@ -455,14 +477,11 @@ final class RecordingCoordinator {
             }
             try newRecorder.start()
 
-            var laneBRecorder: SystemAudioRecorder?
+            var laneBRecorder: LaneBRecording?
             if let target = detectedTarget {
                 let targetPID = target.processIdentifier
                 let bundleID = target.bundleIdentifier
-                let candidate = SystemAudioRecorder(
-                    target: target,
-                    outputURL: store.laneBURL(for: newSession)
-                )
+                let candidate = laneBFactory(target, store.laneBURL(for: newSession))
                 // Wire give-up callbacks + signal monitor before
                 // start() so same-tick first-buffer events are
                 // observed.
@@ -759,7 +778,7 @@ final class RecordingCoordinator {
     /// is logged rather than silently normalized to `bytes_written:
     /// 0`, which downstream tooling could misread as "Lane B ran
     /// but captured nothing."
-    private static func laneBMetadata(for recorder: SystemAudioRecorder?)
+    private static func laneBMetadata(for recorder: LaneBRecording?)
         -> SessionMetadata.LaneAudio?
     {
         guard let recorder else { return nil }
@@ -839,15 +858,13 @@ final class RecordingCoordinator {
     private func resolvePreferredInputDeviceUID() -> String? {
         let selection: MicDeviceSelection.Selection
         do {
-            let defaultInputID = try AudioRouteDetection.defaultInputDevice()
-            let defaultInput = try AudioRouteDetection.describe(
-                id: defaultInputID, inputChannelCount: 1
-            )
+            let defaultInputID = try routing.defaultInputDevice()
+            let defaultInput = try routing.describe(defaultInputID, 1)
             let defaultOutput: AudioRouteDetection.Device? =
-                (try? AudioRouteDetection.defaultOutputDevice()).flatMap {
-                    try? AudioRouteDetection.describe(id: $0, inputChannelCount: 0)
+                (try? routing.defaultOutputDevice()).flatMap {
+                    try? routing.describe($0, 0)
                 }
-            let availableInputs = (try? AudioRouteDetection.allInputDevices()) ?? [defaultInput]
+            let availableInputs = (try? routing.allInputDevices()) ?? [defaultInput]
             selection = MicDeviceSelection.select(
                 defaultInput: defaultInput,
                 defaultOutput: defaultOutput,

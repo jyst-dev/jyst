@@ -106,7 +106,7 @@ struct SystemAudioRoundTripTests {
         // the test exercised the full code path and nothing regressed,
         // but the real assertion requires a binary with a stable TCC
         // identity (run the manual smoke via Jyst.app, or grant the
-        // test helper once; details in SPEC §16.4).
+        // test helper once; details in SPEC §16.6).
         let peak = capturedPCM.map { Swift.abs($0) }.max() ?? 0
         guard peak > 1e-5 else {
             print(
