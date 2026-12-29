@@ -56,17 +56,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let controller = StatusItemController(coordinator: coordinator)
         statusItemController = controller
+        // `RecordingCoordinator.init` starts the call-activity monitor
+        // before this delegate method runs. Setting
+        // `onShouldPresentPopover` consumes any pending open signal
+        // the monitor emitted before the callback was wired — the
+        // coordinator buffers it specifically for this case. See the
+        // `onShouldPresentPopover` docstring for why.
         coordinator.onShouldPresentPopover = { [weak controller] in
             controller?.showPopover()
-        }
-        // `RecordingCoordinator.init` starts the call-activity monitor
-        // before this delegate method runs, so a call already in
-        // progress at launch can emit `.active` and flip the state to
-        // `.callDetected` before `onShouldPresentPopover` is wired —
-        // the auto-open signal would be lost. Re-check once after
-        // wiring so the popover still surfaces for that first call.
-        if case .callDetected = coordinator.state {
-            controller.showPopover()
         }
 
         let completed =

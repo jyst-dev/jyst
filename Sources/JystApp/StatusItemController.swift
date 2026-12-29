@@ -13,6 +13,12 @@
 
 import AppKit
 import SwiftUI
+import os.log
+
+private let statusItemLogger = Logger(
+    subsystem: "dev.jyst.Jyst",
+    category: "StatusItemController"
+)
 
 /// Hosts the menu-bar `NSStatusItem` and its `NSPopover`.
 /// Created once in `AppDelegate.applicationDidFinishLaunching` and
@@ -44,15 +50,30 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     /// on `.idle → .callDetected` so the user does not have to find the
     /// menu-bar item mid-call.
     ///
-    /// Activates the app first — Jyst runs as `.accessory` and the
-    /// popover would otherwise appear behind the frontmost app
-    /// (typically Zoom/Teams when a call is in progress), and the
-    /// `.transient` behavior would then close it on the very next
-    /// click back in that app.
+    /// Elevates the popover's window to `.statusBar` level after
+    /// showing — Jyst runs as `.accessory` and macOS 14+ no longer
+    /// lets background apps steal activation from the frontmost app
+    /// (`NSApplication.activate` is deprecated and does not actually
+    /// bring an accessory app forward against user intent). Without
+    /// this, the popover opens behind Zoom/Teams in fullscreen and
+    /// the user never sees it; `.statusBar` level floats it over
+    /// everything.
     func showPopover() {
-        guard let button = statusItem.button, !popover.isShown else { return }
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        guard let button = statusItem.button else {
+            statusItemLogger.error("showPopover: no status button")
+            return
+        }
+        guard !popover.isShown else {
+            statusItemLogger.debug("showPopover: already shown")
+            return
+        }
+        statusItemLogger.debug("showPopover: opening popover")
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        if let window = popover.contentViewController?.view.window {
+            window.level = .statusBar
+        } else {
+            statusItemLogger.error("showPopover: no popover window after show")
+        }
     }
 
     // MARK: - NSPopoverDelegate

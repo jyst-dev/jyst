@@ -124,7 +124,24 @@ final class RecordingCoordinator {
     /// sees the prompt without having to find the menu-bar item.
     /// Idempotent at the controller level: `showPopover()` is a no-op
     /// if the popover is already shown.
-    var onShouldPresentPopover: (@MainActor () -> Void)?
+    ///
+    /// Buffers a pending open through `didSet` for the launch-time
+    /// race: the call-activity monitor starts inside `init` and can
+    /// yield `.active` after `AppDelegate.applicationDidFinishLaunching`
+    /// returns but before this callback is wired. Without the buffer,
+    /// the first auto-open for a call already in progress at launch
+    /// is dropped on the floor.
+    var onShouldPresentPopover: (@MainActor () -> Void)? {
+        didSet {
+            if pendingPopoverOpen, let callback = onShouldPresentPopover {
+                pendingPopoverOpen = false
+                callback()
+            }
+        }
+    }
+    /// True when `shouldOpenPopover` fired before `onShouldPresentPopover`
+    /// was wired. Consumed in `onShouldPresentPopover.didSet`.
+    private var pendingPopoverOpen = false
 
     private static let latestUnreadNoteDefaultsKey = "dev.jyst.latestUnreadNoteURL"
 
@@ -234,7 +251,11 @@ final class RecordingCoordinator {
             state = .callDetected(bundleIdentifier: bundleIdentifier)
         }
         if transition.shouldOpenPopover {
-            onShouldPresentPopover?()
+            if let callback = onShouldPresentPopover {
+                callback()
+            } else {
+                pendingPopoverOpen = true
+            }
         }
     }
 
