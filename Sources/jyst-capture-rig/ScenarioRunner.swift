@@ -8,6 +8,13 @@ import JystAudio
 /// there too, and `AppAudioCapture` handles its restarts on the main queue.
 @MainActor
 struct ScenarioRunner {
+    /// Nearly inaudible. The tap copies the sound before it reaches a speaker,
+    /// so Lane B does not need it loud, and an output the rig switches to may
+    /// have its volume all the way up.
+    private static let callLevel: Float = 0.02
+    /// The microphone has to hear this one.
+    private static let roomLevel: Float = 0.4
+
     let fakeCallApp: URL
     let workDirectory: URL
     let backup: DeviceBackup
@@ -38,13 +45,14 @@ struct ScenarioRunner {
             attributes: [.posixPermissions: 0o700])
         // Pinned, so the microphone keeps hearing it when the output changes.
         let local = try Player.launch(
-            CommandLine.arguments[0], deviceUID: AudioDevices.current(.output).uid)
+            CommandLine.arguments[0], level: Self.roomLevel,
+            deviceUID: AudioDevices.current(.output).uid)
         defer { local.stop() }
         var participants: [Int: Player] = [:]
         defer { for player in participants.values { player.stop() } }
         for (index, participant) in scenario.participants.enumerated()
         where participant.launchesAt == nil {
-            participants[index] = try Player.launch(helperPath)
+            participants[index] = try Player.launch(helperPath, level: Self.callLevel)
         }
 
         let target = CallTargetDetector.Target(
@@ -76,7 +84,7 @@ struct ScenarioRunner {
             for (index, participant) in scenario.participants.enumerated() {
                 guard let launchesAt = participant.launchesAt else { continue }
                 try await sleep(until: eventsStart + launchesAt)
-                let player = try Player.launch(helperPath)
+                let player = try Player.launch(helperPath, level: Self.callLevel)
                 participants[index] = player
                 cue(player, participant.events)
             }
@@ -134,10 +142,10 @@ final class Player {
     var pid: pid_t { process.processIdentifier }
 
     /// Returns once the process has its audio output open.
-    static func launch(_ path: String, deviceUID: String? = nil) throws -> Player {
+    static func launch(_ path: String, level: Float, deviceUID: String? = nil) throws -> Player {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = ["play"] + (deviceUID.map { [$0] } ?? [])
+        process.arguments = ["play", "\(level)"] + (deviceUID.map { [$0] } ?? [])
         let input = Pipe()
         let output = Pipe()
         process.standardInput = input

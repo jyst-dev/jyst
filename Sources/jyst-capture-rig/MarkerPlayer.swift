@@ -19,12 +19,12 @@ final class MarkerPlayer: Sendable {
     }
 
     private static let sampleRate = 48_000.0
-    private static let level: Float = 0.9
 
     private let cues = OSAllocatedUnfairLock(initialState: [Cue]())
 
-    /// Follows the default output, or stays on `deviceUID` when given.
-    static func run(deviceUID: String?) throws -> Never {
+    /// Plays at `level` (0...1). Follows the default output, or stays on
+    /// `deviceUID` when given.
+    static func run(level: Float, deviceUID: String?) throws -> Never {
         let player = MarkerPlayer()
         try player.start(deviceUID: deviceUID)
         print("ready")

@@ -2,7 +2,7 @@
 // which signs it and opens it as an app; started any other way, macOS checks
 // the terminal's permissions instead of the rig's and Lane B records silence.
 //
-//   play [device uid]                          one marker player
+//   play <level> [device uid]                  one marker player
 //   restore <work dir>                         put default audio devices back
 //   run <work dir> <fake call app> [scenario ...]
 
@@ -75,9 +75,10 @@ private let arguments = Array(CommandLine.arguments.dropFirst())
 signal(SIGPIPE, SIG_IGN)
 
 switch arguments.first {
-case "play":
+case "play" where arguments.count >= 2:
     do {
-        try MarkerPlayer.run(deviceUID: arguments.dropFirst().first)
+        guard let level = Float(arguments[1]) else { throw RigError("bad level") }
+        try MarkerPlayer.run(level: level, deviceUID: arguments.dropFirst(2).first)
     } catch {
         fail("\(error)")
     }
