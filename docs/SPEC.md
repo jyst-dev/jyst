@@ -87,6 +87,7 @@ CLI (`jyst`) and MCP (`JystMCP`) modules return with v0.3.0 when MCP lands.
 - **Lane A (Mic → `You`):** `AVAudioEngine` input, 16 kHz mono.
 - **Lane B (System/App → `Others`):** Core Audio Tap (`CATapDescription`) targeting the active call process, 16 kHz mono.
 - Run ASR independently per lane; never mix before transcription.
+- **Each lane keeps real time.** When a device change or a hold-up interrupts a lane, the missing time is written as silence, so everything after it stays in the right place relative to the other lane.
 - Spool raw buffers to local disk files with `0600` permissions during recording; do not hold sessions in RAM.
 
 ### 6.2 Call Detection (No Screen Recording Permission)

@@ -1,4 +1,5 @@
-// Vendored from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Adapted from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Jyst-local modification: `recordedAt` (see THIRD-PARTY-NOTICES.md).
 import Foundation
 
 /// A snapshot of audio samples delivered in real-time from a capture source.
@@ -21,11 +22,20 @@ public struct LiveAudioBuffer: Sendable {
     /// aligning multiple capture sources or measuring drift over a session.
     public let hostTime: UInt64
 
-    public init(samples: [Float], channelCount: Int, sampleRate: Int, hostTime: UInt64) {
+    /// Host time at which the first of `samples` was recorded, by the device's
+    /// own clock; nil when the source does not say. Earlier than `hostTime`,
+    /// by up to seconds when the capture was held up, so this is the one that
+    /// tells a real gap in the audio from a late delivery.
+    public let recordedAt: UInt64?
+
+    public init(
+        samples: [Float], channelCount: Int, sampleRate: Int, hostTime: UInt64, recordedAt: UInt64? = nil,
+    ) {
         self.samples = samples
         self.channelCount = channelCount
         self.sampleRate = sampleRate
         self.hostTime = hostTime
+        self.recordedAt = recordedAt
     }
 }
 
