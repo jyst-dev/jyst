@@ -6,7 +6,7 @@
 - **Product name:** Jyst (lowercase in prose/CLI: `jyst`)
 - **Bundle ID:** `dev.jyst.Jyst`
 - **Domain:** `jyst.dev` (email: `hello@jyst.dev`)
-- **Homebrew Cask:** `brew install --cask jyst-dev/tap/jyst`
+- **Homebrew Cask:** `brew install --cask jyst-dev/tap/jyst` (Jyst's own tap)
 - **License:** MIT
 - **Positioning:** Always reference as `Jyst (jyst.dev)` in launch posts to avoid search collision with JYSK/jyst.ai.
 
@@ -28,7 +28,7 @@
 | Markdown format | Flat YAML frontmatter with `format_version: 1`, parser-tolerant of unknown keys, + timestamped speaker-labeled transcript. **Filename:** `<App> - YYYY-MM-DD HH-mm.md`. Summary-derived titles return with summarization in v0.3.0. |
 | Silence timeout | **60 seconds** default. Options in Settings: 30 seconds / 60 seconds / 2 minutes / 5 minutes. No free-form value. |
 | Consent UX | One-time first-run consent reminder card, persistent **Copy consent notice** button (exact copy in §10.2), clear recording indicator in the menu bar. |
-| Releases & distribution | **Homebrew cask + notarized DMG via GitHub Releases.** GitHub Actions builds, Developer ID signs the app, notarizes and staples the DMG, updates the Homebrew cask. Sparkle 2 auto-updates **deferred to v0.2.0**. |
+| Releases & distribution | **Free distribution, not notarized.** DMG on GitHub Releases + a Homebrew cask in Jyst's own tap. Users allow the app once in macOS, with clear instructions (§13.1). No paid Apple Developer Program membership. Developer ID signing, notarization, and Sparkle 2 belong to the **signed release** (§2.1, §13.2). |
 | Swift toolchain | `swift-tools-version: 6.2`, `swiftLanguageModes: [.v6]`, `.treatAllWarnings(as: .error)` per target, `platforms: [.macOS("14.2")]`. Strict concurrency complete, warnings-as-errors in both manifest and CI. |
 
 ### 2.1 Feature Plan by Version
@@ -38,8 +38,9 @@ This table decides which version a feature belongs to. A feature moves to an ear
 | Version | Goal | Features |
 | --- | --- | --- |
 | **v0.1.0** | Never lose or garble a Zoom or Teams call | Everything locked in §2, including call-end auto-stop (§6.3), recovery after a quit or crash (§10.6), and audio retention (§9.5). Also: echo handling (§6.6), low disk space check (§6.7), audio check (§10.11) |
-| **v0.2.0** | More calls, better names | Browser calls (Google Meet, browser Zoom/Teams); naming speakers after a call; custom vocabulary and spelling normalization; run a command when a note is saved; Sparkle 2 auto-updates |
+| **v0.2.0** | More calls, better names | Browser calls (Google Meet, browser Zoom/Teams); naming speakers after a call; custom vocabulary and spelling normalization; run a command when a note is saved |
 | **v0.3.0** | Do more with notes | Remembered voices and known-speaker suggestions; summarization and summary-derived titles (§8); CLI and read-only MCP server (§11); WhisperKit multilingual option; other call apps (Slack Huddles, FaceTime, Discord, WhatsApp) |
+| **Signed release** (no version yet) | Install without macOS warnings | Developer ID signing and notarization, GitHub Actions release workflow, Sparkle 2 auto-updates (§13.2). Starts only when the owner decides Jyst is good enough, because it needs the paid Apple Developer Program |
 | **Not planned** | Keep Jyst small | Dictation, autocomplete, screen capture or screen memory, chat inside the app, cloud sync, team workspaces, bundled AI models, hiding Jyst from screen sharing |
 
 Constraints on later features:
@@ -60,8 +61,8 @@ Three MIT-licensed macOS meeting transcribers inform Jyst's architecture (see §
 ## 4. Platform, Permissions & Distribution
 - **Target:** macOS 14.2+ (required for Core Audio Taps), Apple Silicon (M1+), native Swift 6 + SwiftUI. No Electron. No Python runtime.
 - **Permissions requested:** Microphone (`AVAudioEngine`) and System Audio Recording (Core Audio Taps). **No Screen Recording permission.** No Accessibility permission.
-- **Distribution:** Homebrew cask `jyst-dev/tap/jyst` + signed/notarized `.dmg` via GitHub Releases.
-- **Auto-updates:** Users update via `brew upgrade` or by replacing the DMG in v0.1.0. Sparkle 2 arrives in v0.2.0.
+- **Distribution:** Homebrew cask `jyst-dev/tap/jyst` + `.dmg` via GitHub Releases. Not notarized in v0.1.0 (§13.1).
+- **Auto-updates:** none in v0.1.0. Users update via `brew upgrade` or by replacing the app. Sparkle 2 comes with the signed release.
 - **App size:** target ~20 MB, hard limit 25 MB, excluding the downloaded Parakeet model. Enforced by the release size check (§13).
 - **Lightweight by default:** anything large is an optional download that the user starts, with its size shown first. Never bundle it or download it automatically. Jyst stays useful without it, and it can be added later.
 
@@ -374,11 +375,25 @@ v0.3.0 ships a local read-only MCP stdio server (`jyst mcp`) exposing `list_meet
 - Security reports go privately to `hello@jyst.dev` (never public issues).
 
 ## 13. Release, Signing & Distribution
+
+### 13.1 v0.1.0 (free, not notarized)
+Same approach as [`charlie0129/batt`](https://github.com/charlie0129/batt#installing-the-gui).
+- **Build:** one local script makes a Release build of `Jyst.app`, signs it without a Developer ID, packs it into a DMG, runs the size check, and prints the DMG's SHA-256. It needs no Apple Developer Program membership.
+- **Publish:** upload the DMG and its checksum to GitHub Releases, then update the version and SHA-256 of the cask in `jyst-dev/homebrew-tap`. The official Homebrew cask repository does not accept apps that fail Gatekeeper, so Jyst uses its own tap.
+- **Publish only after the quality bar is met:** 20 real calls in a row with no failure (issue #61).
+- **First open:** macOS blocks the app because it is not notarized. The README and release notes must say so plainly, say why, and give these steps in this order:
+  1. Open Jyst once, then choose **Open Anyway** in System Settings → Privacy & Security.
+  2. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/Jyst.app`.
+- Never tell users to turn Gatekeeper off, and never remove the quarantine flag for them in the cask or the app.
+- **Permissions after an update:** an ad-hoc signature changes with every build, so macOS may ask for Microphone and System Audio Recording again. Test whether signing every release with one free self-signed certificate avoids this; if it does, use it.
+- **Release size check:** after signing, the script measures `Jyst.app` and the DMG and prints both sizes. The release fails if either is over 25 MB (25,000,000 bytes). App size is the logical size of its files, measured with `find Jyst.app -type f -print0 | xargs -0 stat -f %z | awk '{s+=$1} END {print s}'`; DMG size is `stat -f %z`. Symbolic links are deliberately not counted: they add only a few bytes, and the files they point to inside the app are already counted. Do not use `du`, which reports disk usage and can differ a lot. The signed release pipeline must call this same check before publishing anything. Raising the limit is a spec change, not a script tweak.
+
+### 13.2 Signed Release (not scheduled)
+Starts only when the owner decides Jyst is good enough. Needs the paid Apple Developer Program.
 - **CI/release pipeline:** GitHub Actions builds the app, Developer ID signs it, notarizes and staples the app/DMG, publishes the DMG via GitHub Releases, and updates the Homebrew cask in `jyst-dev/tap`.
-- **Release size check:** after the release build is signed, and before anything is published, the pipeline measures `Jyst.app` and the DMG and prints both sizes. The release fails if either is over 25 MB (25,000,000 bytes). App size is the logical size of its files, measured with `find Jyst.app -type f -print0 | xargs -0 stat -f %z | awk '{s+=$1} END {print s}'`; DMG size is `stat -f %z`. Symbolic links are deliberately not counted: they add only a few bytes, and the files they point to inside the app are already counted. Do not use `du`, which reports disk usage and can differ a lot. The release workflow should keep this in one script that CI and local releases both call. The local fallback runs the same check. Raising the limit is a spec change, not a CI tweak.
 - **Secrets:** Developer ID certificate, notarization credentials, and tap repo token live only in GitHub Actions secrets — never in the repo.
 - **Local fallback:** release may be run locally with the same sign → notarize → staple → publish steps if CI is unavailable.
-- **Auto-updates:** Sparkle 2 with a signed EdDSA appcast lands in v0.2.0. v0.1.0 relies on `brew upgrade` or manual DMG replacement.
+- **Auto-updates:** Sparkle 2 with a signed EdDSA appcast.
 
 ## 14. Attribution & Licensing Hygiene
 
@@ -435,7 +450,9 @@ Verbatim copies, each with attribution header and `THIRD-PARTY-NOTICES.md` entry
 - [ ] Verify echo handling on built-in speakers: the other side's words do not appear as `You`, and words spoken over them are kept. Repeat with headphones (§6.6).
 - [ ] Verify recording does not start with less than 1 GB available, and that running out of space mid-recording keeps the captured audio (§6.7).
 - [ ] Verify the audio check reports each lane correctly when it works and when its permission is off, and leaves no audio behind (§10.11).
-- [ ] GitHub Actions release workflow verified end-to-end: signed + notarized DMG + Homebrew cask update.
+- [ ] Verify the release script builds `Jyst.app` and the DMG from a clean checkout (§13.1).
+- [ ] On a Mac that has never run Jyst, install from the DMG and from Homebrew by following only the README, then record a call (§13.1).
+- [ ] Update an installed copy to a newer build and confirm the documented permission behaviour (§13.1).
 
 ## 16. Testing (Automated Quality Gates)
 

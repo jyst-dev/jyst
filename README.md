@@ -19,7 +19,6 @@ Most AI meeting tools either send a visible bot into your call or stream every w
 * **Local-First Transcription:** Transcribes on-device with **Parakeet TDT 0.6B v3** (FluidAudio, CoreML/Neural Engine); language is auto-detected with English fallback. v0.1.0 saves the transcript only — on-device and BYOK summarization are planned for v0.3.0.
 * **Plain Markdown:** Saves structured `.md` files straight to `~/Documents/Jyst` (or your Obsidian vault) with YAML frontmatter (`format_version: 1`, flat-only, forward-compatible), timestamped transcripts, and customizable templates. Raw audio is deleted after **7 days** by default (configurable; notes are always kept).
 * **Permissions You Can Trust:** Requires Microphone and System Audio Recording permissions—no Screen Recording permission, no Accessibility permission. Live TCC health checks warn if a lane goes silent due to stale permissions, and AirPods users default to the built-in mic to avoid low-quality Bluetooth HFP mode.
-* **Signed Builds:** Developer ID–signed, notarized builds distributed via Homebrew cask and DMG. Sparkle 2 auto-updates arrive in v0.2.0; v0.1.0 relies on `brew upgrade`.
 
 ---
 
@@ -27,10 +26,18 @@ Most AI meeting tools either send a visible bot into your call or stream every w
 
 > **Note:** Jyst is currently in active pre-release development (`v0.1.0` coming soon). This repository currently contains product documentation; see [`docs/SPEC.md`](docs/SPEC.md) for locked v0.1.0 decisions.
 
-### Homebrew (Planned)
+There is no download yet. v0.1.0 will be published once it has proven itself on real calls, as a DMG on GitHub Releases and through Homebrew:
+
 ```bash
 brew install --cask jyst-dev/tap/jyst
 ```
+
+The first releases will not be notarized by Apple, because that needs a paid Apple Developer membership. macOS will block Jyst the first time you open it:
+
+1. Open Jyst once, then choose **Open Anyway** in **System Settings → Privacy & Security**.
+2. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/Jyst.app`, then open it again.
+
+If you would rather not do that, you can build Jyst from source.
 
 ### Requirements
 * Mac with Apple Silicon (M1 or newer)
@@ -51,7 +58,7 @@ brew install --cask jyst-dev/tap/jyst
 * [ ] Recovery of unfinished recordings after a quit, restart, or crash
 * [ ] Echo handling for calls on speakers, low disk space check, and an optional audio check
 * [ ] Customizable Markdown templates, YAML frontmatter with `format_version: 1`, and 7-day default audio retention
-* [ ] Notarized DMG + Homebrew cask via GitHub Actions
+* [ ] DMG on GitHub Releases + Homebrew cask in Jyst's own tap (not notarized), with a 25 MB size check
 
 **v0.2.0 (planned) — more calls, better names:**
 
@@ -59,7 +66,6 @@ brew install --cask jyst-dev/tap/jyst
 * Naming speakers after a call
 * Custom vocabulary
 * Run your own command when a note is saved
-* Sparkle 2 auto-updates
 
 **v0.3.0 (planned) — do more with notes:**
 
@@ -68,6 +74,8 @@ brew install --cask jyst-dev/tap/jyst
 * CLI and local read-only MCP stdio server (`jyst mcp`)
 * WhisperKit multilingual ASR option
 * Other call apps (Slack Huddles, FaceTime, Discord, WhatsApp)
+
+**Signed release (not scheduled):** Developer ID signing, notarization, and Sparkle 2 auto-updates.
 
 **Not planned:** dictation, autocomplete, screen capture, in-app chat, cloud sync, or team workspaces. See [`docs/SPEC.md`](docs/SPEC.md) §2.1.
 
