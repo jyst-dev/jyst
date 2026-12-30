@@ -13,10 +13,10 @@ Captures system audio and your microphone natively via Core Audio Taps, transcri
 
 Most AI meeting tools either send a visible bot into your call or stream every word of your private conversations to third-party servers. **Jyst** lives quietly in your macOS Menu Bar, captures audio locally at the OS level, and turns calls into plain Markdown files you own forever.
 
-* **No Bots, No Chat Spam:** Records via native macOS **Core Audio Taps**—nothing joins your call or posts messages in chat. v0.1.0 detects **native Zoom and Microsoft Teams** calls and prompts you to record (with an off-by-default auto-record toggle in Settings). Browser-based calls and other apps arrive in v0.2.0.
+* **No Bots, No Chat Spam:** Records via native macOS **Core Audio Taps**—nothing joins your call or posts messages in chat. v0.1.0 detects **native Zoom and Microsoft Teams** calls and prompts you to record (with an off-by-default auto-record toggle in Settings). Browser-based calls are planned for v0.2.0 and other apps for v0.3.0.
 * **Dual Auto-Stop:** Automatically finishes recording when the call ends or after **60 seconds of silence** (configurable), so you never end up with a 6-hour empty file. Captures with no recognized speech are discarded with a brief "Nothing recorded" notice.
 * **Isolated Audio Lanes:** Keeps your microphone (`You`) and system audio (`Others`) on separate tracks before transcription for clean speaker separation. Only the system-audio lane is diarized (`Speaker 1...N`) using overlap-aware Sortformer.
-* **Local-First Transcription:** Transcribes on-device with **Parakeet TDT 0.6B v3** (FluidAudio, CoreML/Neural Engine); language is auto-detected with English fallback. v0.1.0 saves the transcript only — on-device and BYOK summarization arrive in v0.2.0.
+* **Local-First Transcription:** Transcribes on-device with **Parakeet TDT 0.6B v3** (FluidAudio, CoreML/Neural Engine); language is auto-detected with English fallback. v0.1.0 saves the transcript only — on-device and BYOK summarization are planned for v0.3.0.
 * **Plain Markdown:** Saves structured `.md` files straight to `~/Documents/Jyst` (or your Obsidian vault) with YAML frontmatter (`format_version: 1`, flat-only, forward-compatible), timestamped transcripts, and customizable templates. Raw audio is deleted after **7 days** by default (configurable; notes are always kept).
 * **Permissions You Can Trust:** Requires Microphone and System Audio Recording permissions—no Screen Recording permission, no Accessibility permission. Live TCC health checks warn if a lane goes silent due to stale permissions, and AirPods users default to the built-in mic to avoid low-quality Bluetooth HFP mode.
 * **Signed Builds:** Developer ID–signed, notarized builds distributed via Homebrew cask and DMG. Sparkle 2 auto-updates arrive in v0.2.0; v0.1.0 relies on `brew upgrade`.
@@ -48,19 +48,28 @@ brew install --cask jyst-dev/tap/jyst
 * [ ] Call detection for **native Zoom and Teams** with prompt-to-record + off-by-default auto-record toggle
 * [ ] Dual Auto-Stop detector (call process/assertion end + 60 s silence timeout) & no-speech discard
 * [ ] On-device transcription (Parakeet TDT 0.6B v3 via FluidAudio) & Sortformer diarization (`Speaker 1..N`)
+* [ ] Recovery of unfinished recordings after a quit, restart, or crash
+* [ ] Echo handling for calls on speakers, low disk space check, and an optional audio check
 * [ ] Customizable Markdown templates, YAML frontmatter with `format_version: 1`, and 7-day default audio retention
 * [ ] Notarized DMG + Homebrew cask via GitHub Actions
 
-**Deferred to v0.2.0** (intentional — the product vision retains them):
+**v0.2.0 (planned) — more calls, better names:**
 
 * Browser call detection (Google Meet, browser Zoom/Teams)
-* WhisperKit multilingual ASR option
-* Known-speaker suggestions and voice embeddings
-* Vocabulary glossary
-* Summarization (Ollama / LM Studio / BYOK OpenAI / Anthropic / OpenRouter via macOS Keychain)
-* Summary-derived note titles
-* Local read-only MCP stdio server (`jyst mcp`)
+* Naming speakers after a call
+* Custom vocabulary
+* Run your own command when a note is saved
 * Sparkle 2 auto-updates
+
+**v0.3.0 (planned) — do more with notes:**
+
+* Remembered voices and known-speaker suggestions
+* Summarization (Ollama / LM Studio / BYOK OpenAI / Anthropic / OpenRouter via macOS Keychain) and summary-derived titles
+* CLI and local read-only MCP stdio server (`jyst mcp`)
+* WhisperKit multilingual ASR option
+* Other call apps (Slack Huddles, FaceTime, Discord, WhatsApp)
+
+**Not planned:** dictation, autocomplete, screen capture, in-app chat, cloud sync, or team workspaces. See [`docs/SPEC.md`](docs/SPEC.md) §2.1.
 
 ---
 
