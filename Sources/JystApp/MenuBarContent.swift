@@ -107,9 +107,12 @@ struct MenuBarContent: View {
         // (Recording Zoom + timer, Transcribing, Download paused,
         // error states) still render their `StateHeader`.
         if headerIsVisible(for: coordinator.state) {
-            StateHeader(state: coordinator.state)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 4)
+            StateHeader(
+                state: coordinator.state,
+                isQuittingAfterNote: coordinator.isQuittingAfterNote
+            )
+            .padding(.horizontal, 12)
+            .padding(.bottom, 4)
         }
 
         if primaryActionIsVisible(for: coordinator.state) {
@@ -443,6 +446,7 @@ private struct CopyConsentNoticeRow: View {
 
 private struct StateHeader: View {
     let state: RecordingCoordinator.UIState
+    var isQuittingAfterNote = false
 
     var body: some View {
         switch state {
@@ -512,10 +516,14 @@ private struct StateHeader: View {
                     .foregroundStyle(.secondary)
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("Both lanes are being transcribed on this Mac.")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        isQuittingAfterNote
+                            ? "Jyst will quit when the note is saved."
+                            : "Both lanes are being transcribed on this Mac."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         case .nothingRecorded:
