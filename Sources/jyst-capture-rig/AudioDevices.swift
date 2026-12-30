@@ -7,6 +7,10 @@ struct RigError: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
+func warn(_ message: String) {
+    FileHandle.standardError.write(Data("capture rig: \(message)\n".utf8))
+}
+
 func check(_ status: OSStatus, _ action: String) throws {
     guard status == noErr else { throw RigError("could not \(action) (OSStatus \(status))") }
 }
@@ -61,7 +65,13 @@ enum AudioDevices {
             .filter { hasStreams($0, scope: role.scope) }
             .compactMap { try? AudioRouteDetection.describe(id: $0, inputChannelCount: 0) }
             .filter { $0.uid != current.uid }
-            .first { [.builtIn, .usb, .other].contains($0.transport) }
+            .first { isWired($0.id) }
+    }
+
+    static func isConnected(uid: String) throws -> Bool {
+        try allIDs().contains {
+            (try? AudioRouteDetection.describe(id: $0, inputChannelCount: 0))?.uid == uid
+        }
     }
 
     static func id(forUID uid: String) throws -> AudioDeviceID {
@@ -94,6 +104,21 @@ enum AudioDevices {
         return AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr && size > 0
     }
 
+    /// Reads the transport itself: `AudioRouteDetection` reports HDMI and
+    /// DisplayPort as `.other`, but also an iPhone microphone and AirPlay.
+    private static func isWired(_ id: AudioDeviceID) -> Bool {
+        var address = globalAddress(kAudioDevicePropertyTransportType)
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        let wired = [
+            kAudioDeviceTransportTypeBuiltIn, kAudioDeviceTransportTypeUSB,
+            kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort,
+            kAudioDeviceTransportTypeThunderbolt,
+        ]
+        return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &transport) == noErr
+            && wired.contains(transport)
+    }
+
     private static func globalAddress(_ selector: AudioObjectPropertySelector)
         -> AudioObjectPropertyAddress
     {
@@ -116,17 +141,28 @@ struct DeviceBackup {
         try JSONEncoder().encode(uids).write(to: url, options: .atomic)
     }
 
-    /// Does nothing when no backup is pending. The backup is kept if a device
-    /// could not be restored, so the next run tries again.
+    /// Does nothing when no backup is pending. A device that was unplugged in
+    /// the meantime is left for macOS to replace, so it cannot block later
+    /// runs. The backup is kept if changing a device fails.
     func restore() throws {
         guard FileManager.default.fileExists(atPath: url.path) else { return }
+        var failure: (any Error)?
         let uids = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
         for role in AudioDevices.Role.allCases {
             guard let uid = uids[role.rawValue] else { continue }
-            if try AudioDevices.current(role).uid != uid {
-                try AudioDevices.setCurrent(role, uid: uid)
+            do {
+                guard try AudioDevices.isConnected(uid: uid) else {
+                    warn("the original \(role.rawValue) is no longer connected")
+                    continue
+                }
+                if (try? AudioDevices.current(role))?.uid != uid {
+                    try AudioDevices.setCurrent(role, uid: uid)
+                }
+            } catch {
+                failure = error
             }
         }
+        if let failure { throw failure }
         try FileManager.default.removeItem(at: url)
     }
 }

@@ -66,6 +66,16 @@ struct EvaluationTests {
             failures(laneA: laneA) == ["Lane A keeps time", "Lanes line up at the end"])
     }
 
+    @Test func lateGapInLaneBFails() {
+        // Before the last call marker in time, which is not the last one in
+        // the scenario's participant order.
+        var laneB = Self.goodB
+        let cut = Int((Self.eventsStart + 5) * Self.rate)
+        laneB.removeSubrange(cut..<(cut + Int(0.6 * Self.rate)))
+        #expect(
+            failures(laneB: laneB) == ["Lane B keeps time", "Lanes line up at the end"])
+    }
+
     @Test func lateLaneFails() {
         let laneB = Array(Self.goodB.dropFirst(Int(0.4 * Self.rate)))
         #expect(

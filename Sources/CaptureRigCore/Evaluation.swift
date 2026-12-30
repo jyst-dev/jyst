@@ -49,7 +49,8 @@ public struct Evaluation: Sendable {
             var found: [Located] = []
             var missing: [String] = []
             var weakest = 1.0
-            for event in events {
+            // In time order, because the checks below compare first and last.
+            for event in events.sorted(by: { $0.at < $1.at }) {
                 guard
                     let match = detector.find(event.marker, in: lane, minimumCorrelation: minimum)
                 else {

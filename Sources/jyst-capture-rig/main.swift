@@ -40,7 +40,7 @@ private struct Report {
 }
 
 private func fail(_ message: String) -> Never {
-    FileHandle.standardError.write(Data("capture rig: \(message)\n".utf8))
+    warn(message)
     exit(2)
 }
 
@@ -94,6 +94,12 @@ case "restore" where arguments.count == 2:
 case "run" where arguments.count >= 3:
     let workDirectory = URL(fileURLWithPath: arguments[1])
     let backup = DeviceBackup(url: workDirectory.appendingPathComponent("devices.json"))
+    do {
+        // Lets the script stop the rig, which `open` started and Ctrl-C misses.
+        try Data("\(getpid())\n".utf8).write(to: workDirectory.appendingPathComponent("rig.pid"))
+    } catch {
+        fail("could not write the pid file: \(error)")
+    }
     Task { @MainActor in
         let report = await runScenarios(
             workDirectory: workDirectory, fakeCallApp: URL(fileURLWithPath: arguments[2]),
