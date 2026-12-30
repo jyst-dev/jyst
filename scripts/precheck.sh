@@ -53,8 +53,9 @@ fi
 
 # Collect only the Swift sources we actually ship — matches the CI lint target.
 SWIFT_TARGETS=(Sources Tests Package.swift)
-INDEX_STORE_BUILD_CMD="swift build --build-system native --enable-index-store"
-INDEX_STORE_PATH=".build/arm64-apple-macosx/debug/index/store"
+INDEX_SCRATCH=".build/periphery"
+INDEX_STORE_BUILD_CMD="swift build --scratch-path $INDEX_SCRATCH --build-system native --enable-index-store"
+INDEX_STORE_PATH="$INDEX_SCRATCH/arm64-apple-macosx/debug/index/store"
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 
@@ -212,8 +213,15 @@ swift format lint --strict --recursive "${SWIFT_TARGETS[@]}"
 
 bold "==> swift build (index store, for Periphery)"
 # Dedicated native-build-system pass so Periphery has an index store to
-# read at INDEX_STORE_PATH; the plain `swift build` above does not write one
-# there.
+# read. It uses its own scratch folder, cleaned on every run, because the
+# warm .build above can hide two kinds of problem:
+#   - Dead code: index entries left by test builds, or by targets since
+#     dropped from Package.swift, still count as callers.
+#   - Missing dependencies: a target can keep importing a module that
+#     Package.swift no longer lists, because the old module is on disk.
+#     This is the gate's only build from scratch.
+# `clean` keeps the downloaded packages, so only compiling is repeated.
+swift package --scratch-path "$INDEX_SCRATCH" clean
 $INDEX_STORE_BUILD_CMD
 if [[ ! -d "$INDEX_STORE_PATH" ]]; then
     echo "precheck: expected index store at $INDEX_STORE_PATH after '$INDEX_STORE_BUILD_CMD' — swiftc did not emit it" >&2
