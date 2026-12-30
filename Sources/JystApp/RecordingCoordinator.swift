@@ -156,6 +156,14 @@ final class RecordingCoordinator {
     /// was wired. Consumed in `onShouldPresentPopover.didSet`.
     private var pendingPopoverOpen = false
 
+    /// Set by `AppDelegate` so the popover's "Settings…" row can
+    /// close the popover when it dispatches to the Settings window.
+    /// The popover uses `.applicationDefined` behaviour (not
+    /// `.transient`), so activating another window does not dismiss
+    /// it — we close it here explicitly to keep the Settings window
+    /// uncluttered.
+    var onShouldDismissPopover: (@MainActor () -> Void)?
+
     /// Countdown shown in the Not-now row of the `.callDetected`
     /// popover (SPEC §10.5, Issue #39). Driven by `callDetectedTimer`
     /// and the `callDetectedTickerTask` below. Nil whenever the timer
@@ -172,20 +180,20 @@ final class RecordingCoordinator {
     private var callDetectedTickerTask: Task<Void, Never>?
 
     private static let latestUnreadNoteDefaultsKey = "dev.jyst.latestUnreadNoteURL"
-    /// UserDefaults key for the per-user override of the 30 s default
-    /// countdown. Documented in SPEC §10.5 — a Settings panel for it
-    /// lands with §10.9.
-    private static let callDetectedTimeoutDefaultsKey = "dev.jyst.callDetectedTimeoutSeconds"
-    private static let defaultCallDetectedTimeoutSeconds = 30
 
-    /// Reads the configured timeout, falling back to the 30 s default
-    /// when unset or implausibly small. Clamped to [5, 300] to keep
-    /// a typo in `defaults write` from producing an unusable prompt.
-    private static func configuredCallDetectedTimeoutSeconds() -> Int {
-        let raw = UserDefaults.standard.integer(forKey: callDetectedTimeoutDefaultsKey)
-        guard raw > 0 else { return defaultCallDetectedTimeoutSeconds }
-        return min(max(raw, 5), 300)
+    /// Reads the configured call-detected countdown through
+    /// `SettingsStore` so we don't hand-roll the clamp twice. The
+    /// store applies `SettingsStore.callDetectedTimeoutRange`.
+    private func configuredCallDetectedTimeoutSeconds() -> Int {
+        settings.callDetectedTimeoutSeconds
     }
+
+    /// Lives alongside the coordinator so Settings-window writes show
+    /// up on the next recording without a restart. SPEC §10.9 locks
+    /// "a new microphone or silence setting applies from the next
+    /// recording" — we read from this at `runStartFlow` / in the
+    /// ticker, never mid-recording.
+    let settings: SettingsStore
 
     init(
         laneAFactory: @escaping @Sendable (URL, String?) -> LaneARecording = { outputURL, uid in
@@ -195,11 +203,13 @@ final class RecordingCoordinator {
             target, outputURL in
             SystemAudioRecorder(target: target, outputURL: outputURL)
         },
-        routing: AudioRouting = .system
+        routing: AudioRouting = .system,
+        settings: SettingsStore = SettingsStore()
     ) {
         self.laneAFactory = laneAFactory
         self.laneBFactory = laneBFactory
         self.routing = routing
+        self.settings = settings
         if let path = UserDefaults.standard.string(forKey: Self.latestUnreadNoteDefaultsKey),
             FileManager.default.fileExists(atPath: path)
         {
@@ -290,7 +300,18 @@ final class RecordingCoordinator {
         case .toIdle:
             state = .idle
         case .toCallDetected(let bundleIdentifier):
-            state = .callDetected(bundleIdentifier: bundleIdentifier)
+            // SPEC §10.9: "Start recording automatically when a call
+            // is detected" skips the `.callDetected` prompt entirely
+            // and jumps straight into the start flow. We still let
+            // the popover open so the user sees recording status —
+            // they just don't have to click Start.
+            if settings.startAutomaticallyOnCall {
+                dismissActiveCallForThisSession()
+                state = .requestingPermission
+                Task { await runStartFlow(detectedBundleID: bundleIdentifier) }
+            } else {
+                state = .callDetected(bundleIdentifier: bundleIdentifier)
+            }
         }
         if transition.shouldOpenPopover {
             if let callback = onShouldPresentPopover {
@@ -373,7 +394,7 @@ final class RecordingCoordinator {
 
         if case .callDetected = state {
             applyCallDetectedTimerEvent(
-                .startFresh(totalSeconds: Self.configuredCallDetectedTimeoutSeconds()))
+                .startFresh(totalSeconds: configuredCallDetectedTimeoutSeconds()))
         }
     }
 
@@ -409,7 +430,7 @@ final class RecordingCoordinator {
         case (.none, .some):
             if isPopoverVisible {
                 applyCallDetectedTimerEvent(
-                    .startFresh(totalSeconds: Self.configuredCallDetectedTimeoutSeconds()))
+                    .startFresh(totalSeconds: configuredCallDetectedTimeoutSeconds()))
             }
         case (.some(let oldID), .some(let newID)) where oldID != newID:
             // Direct call switch (e.g. Zoom → Teams while the popover
@@ -420,7 +441,7 @@ final class RecordingCoordinator {
             // auto-dismiss within a handful of seconds.
             if isPopoverVisible {
                 applyCallDetectedTimerEvent(
-                    .startFresh(totalSeconds: Self.configuredCallDetectedTimeoutSeconds()))
+                    .startFresh(totalSeconds: configuredCallDetectedTimeoutSeconds()))
             }
         default:
             break
@@ -658,12 +679,18 @@ final class RecordingCoordinator {
                 do {
                     try candidate.start()
                     laneBRecorder = candidate
+                    // Persist the positive SAR outcome so Settings'
+                    // Permissions row can render "Allowed" without
+                    // waiting for another recording attempt. SAR has
+                    // no pre-query TCC API; this is our only signal.
+                    settings.lastKnownSARStatus = .allowed
                 } catch SystemAudioRecorder.Error.systemAudioRecordingDenied {
                     laneBLogger.error(
                         "Lane B start: System Audio Recording denied (pid=\(targetPID, privacy: .public), bundle=\(bundleID, privacy: .public)); rolling back session"
                     )
                     _ = try? newRecorder.stop()
                     try? FileManager.default.removeItem(at: newSession.directory)
+                    settings.lastKnownSARStatus = .denied
                     state = .systemAudioRecordingDenied
                     return
                 } catch {
@@ -1020,6 +1047,11 @@ final class RecordingCoordinator {
 
     private func startTicker(from startedAt: Date, bundleIdentifier: String?) {
         tickerTask?.cancel()
+        // Snapshot the auto-stop threshold at session start, per
+        // SPEC §10.9: "a new … silence setting applies from the next
+        // recording." A mid-recording change in Settings does not
+        // retroactively shorten/lengthen the current session.
+        let autoStopSeconds = TimeInterval(settings.stopAfterSilenceSeconds)
         tickerTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
@@ -1032,10 +1064,29 @@ final class RecordingCoordinator {
                         elapsed: now.timeIntervalSince(startedAt),
                         bundleIdentifier: bundleIdentifier
                     )
-                    if let next = self.signalMonitor?.state(at: now),
-                        next != self.laneHealth
-                    {
-                        self.laneHealth = next
+                    if let monitor = self.signalMonitor {
+                        let next = monitor.state(at: now)
+                        if next != self.laneHealth {
+                            self.laneHealth = next
+                        }
+                        // SPEC §6.3 dual auto-stop: end the session when
+                        // both lanes have been silent for the configured
+                        // window. `timeSinceLastSignalEitherLane` falls
+                        // back to session-start when neither lane has
+                        // ever delivered signal, so a muted-mic session
+                        // doesn't record forever either.
+                        if monitor.timeSinceLastSignalEitherLane(at: now) >= autoStopSeconds {
+                            // Cancel the ticker in-line before
+                            // spawning the stop task so a subsequent
+                            // tick can never schedule a second
+                            // runStopFlow before the first one
+                            // nils out `signalMonitor`.
+                            self.tickerTask?.cancel()
+                            self.tickerTask = nil
+                            self.state = .stopping
+                            Task { await self.runStopFlow() }
+                            return
+                        }
                     }
                 }
             }
@@ -1047,6 +1098,13 @@ final class RecordingCoordinator {
     /// default). Returns `nil` on a route-read failure as well — the
     /// recorder then follows the system default and we log at warning
     /// rather than blocking Start.
+    ///
+    /// If the user has picked a specific mic in Settings and that UID
+    /// is still present in the current input list, that choice wins
+    /// over the automatic SPEC §6.5 picker. The explicit user choice
+    /// is surfaced in the picker row itself ("Jyst uses the Mac's
+    /// built-in microphone with AirPods…" is a doc note, not an
+    /// override — the user gets what they asked for).
     private func resolvePreferredInputDeviceUID() -> String? {
         let selection: MicDeviceSelection.Selection
         do {
@@ -1057,6 +1115,14 @@ final class RecordingCoordinator {
                     try? routing.describe($0, 0)
                 }
             let availableInputs = (try? routing.allInputDevices()) ?? [defaultInput]
+            if let chosenUID = settings.micDeviceUID,
+                availableInputs.contains(where: { $0.uid == chosenUID })
+            {
+                laneALogger.info(
+                    "Lane A: honouring Settings-chosen mic (uid=\(chosenUID, privacy: .public))"
+                )
+                return chosenUID
+            }
             selection = MicDeviceSelection.select(
                 defaultInput: defaultInput,
                 defaultOutput: defaultOutput,

@@ -17,18 +17,22 @@
 // gives us a predictable lifecycle. See `OnboardingWindow.swift`.
 
 import AppKit
+import JystAppCore
 import SwiftUI
 
 @main
 struct JystApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
-    // SwiftUI requires at least one Scene; Settings is empty on purpose
-    // — Jyst's "Settings…" row in the popover is still a disabled stub
-    // (SPEC §10.9 lands in a later PR). The real menu-bar surface is
-    // the AppKit `StatusItemController` set up in `AppDelegate`.
+    /// SwiftUI's `Settings` scene gives us the Jyst Settings window,
+    /// the `Cmd+,` shortcut, and dark/light theming for free. The
+    /// real menu-bar surface is still the AppKit `StatusItemController`
+    /// set up in `AppDelegate`.
     var body: some Scene {
-        Settings { EmptyView() }
+        Settings {
+            SettingsView(settings: appDelegate.settings)
+                .environment(appDelegate.coordinator)
+        }
     }
 }
 
@@ -40,7 +44,8 @@ struct JystApp: App {
 /// relaunching — see `CONTRIBUTING.md`.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let coordinator = RecordingCoordinator()
+    let settings = SettingsStore()
+    lazy var coordinator = RecordingCoordinator(settings: settings)
     private var statusItemController: StatusItemController?
     private var onboardingWindow: NSWindow?
     private var onboardingCoordinator: OnboardingCoordinator?
@@ -56,14 +61,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let controller = StatusItemController(coordinator: coordinator)
         statusItemController = controller
-        // `RecordingCoordinator.init` starts the call-activity monitor
-        // before this delegate method runs. Setting
-        // `onShouldPresentPopover` consumes any pending open signal
-        // the monitor emitted before the callback was wired — the
-        // coordinator buffers it specifically for this case. See the
+        // Accessing `coordinator` above triggers its `lazy` init here,
+        // which starts the call-activity monitor. If the monitor
+        // yields `.active` between its first `for await` iteration
+        // and the wiring of `onShouldPresentPopover` below, the
+        // open signal is buffered via `pendingPopoverOpen` and
+        // replayed by the property's `didSet`. See the
         // `onShouldPresentPopover` docstring for why.
         coordinator.onShouldPresentPopover = { [weak controller] in
             controller?.showPopover()
+        }
+        coordinator.onShouldDismissPopover = { [weak controller] in
+            controller?.closePopover()
         }
 
         let completed =

@@ -10,6 +10,7 @@
 // distracted mid-call-join.
 
 import AppKit
+import JystAppCore
 import JystAudio
 import JystCore
 import JystTranscription
@@ -140,13 +141,28 @@ struct MenuBarContent: View {
             action: { coordinator.tapNotes() }
         )
         CopyConsentNoticeRow()
-        MenuRow(label: "Settings…", role: .disabled) {}
+        MenuRow(label: "Settings…", role: .utility) {
+            openSettingsWindow()
+        }
 
         MenuDivider()
 
         MenuRow(label: "Quit Jyst", role: .utility) {
             NSApplication.shared.terminate(nil)
         }
+    }
+
+    /// Opens the Settings window SwiftUI's `Settings { }` scene hosts.
+    /// There is no public SwiftUI `openSettings` on macOS 14 that
+    /// works from an arbitrary view, so we dispatch the AppKit
+    /// selector the Settings scene wires up automatically. Activates
+    /// the app so the window takes focus, then dismisses the popover
+    /// via the coordinator callback (the popover's `.applicationDefined`
+    /// behaviour does not close on another window activation).
+    private func openSettingsWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        coordinator.onShouldDismissPopover?()
     }
 
     /// The idle state header is intentionally dropped — Jyst is
@@ -412,11 +428,11 @@ private struct CopyConsentNoticeRow: View {
         }
     }
 
-    // SPEC §10.2 — verbatim-locked consent notice copy.
+    // SPEC §10.2 — verbatim-locked consent notice copy. The string
+    // lives in `JystAppCore.ConsentNotice` so Settings reuses the
+    // same text without re-locking it in two places.
     private var consentNoticeText: String {
-        "Hi — I'm recording this meeting with Jyst (jyst.dev) so we can share"
-            + " accurate notes. The audio stays on my Mac. Please let me know"
-            + " if you'd prefer I don't record."
+        ConsentNotice.text
     }
 }
 
