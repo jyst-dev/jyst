@@ -34,7 +34,7 @@ Jyst is maintained with a strict focus on native macOS performance, simplicity, 
   JYST_ASR_TESTS=1 swift test --filter JystAsrQualityTests
   ```
   The `jyst-headless` executable (`swift run jyst-headless --input call.wav --out out.txt`) drives the same pipeline directly, useful for ad-hoc transcription or for scripting the harness outside `swift test`.
-* **Release pipeline:** Builds are Developer ID–signed, notarized, and distributed through GitHub Actions, Sparkle 2 appcast, and the Homebrew cask. Never commit signing certificates, notarization credentials, or Sparkle private keys.
+* **Release pipeline:** v0.1.0 is built with a local script and is not notarized (`docs/SPEC.md` §13.1). Developer ID–signed, notarized builds come later (§13.2). Never commit signing certificates, notarization credentials, or Sparkle private keys.
 
 ---
 

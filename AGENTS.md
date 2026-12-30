@@ -7,7 +7,7 @@
 - **Bundle Identifier:** `dev.jyst.Jyst`
 - **Target Platform:** macOS 14.2+, Apple Silicon only
 - **Tech Stack:** Native Swift 6 + SwiftUI. No Electron. No Python runtime. Target app size ~20 MB (excluding downloaded speech models).
-- **Source of Truth:** `docs/SPEC.md` holds locked v0.1.0 decisions. Its §2.1 assigns every feature to v0.1.0, v0.2.0, v0.3.0, or *Not planned*. Later versions are intentionally out of v0.1.0 scope — the product vision retains them.
+- **Source of Truth:** `docs/SPEC.md` holds locked v0.1.0 decisions. Its §2.1 assigns every feature to v0.1.0, v0.2.0, v0.3.0, the unscheduled signed release, or *Not planned*. Later versions are intentionally out of v0.1.0 scope — the product vision retains them.
 
 ## Core Product Philosophy & UX Guardrails
 1. **Weightless menu bar app.** Lives quietly in the macOS menu bar. Aesthetic reference: Raycast, Shottr, CleanShot X.
@@ -36,7 +36,7 @@
 - **MCP:** Deferred to v0.3.0. Will use `modelcontextprotocol/swift-sdk`.
 - **Consent UX:** one-time first-run reminder card + persistent **Copy consent notice** button (exact copy in `docs/SPEC.md` §10.2) + visible menu bar recording indicator.
 - **Lightweight by default:** anything large is an optional, user-started download with its size shown. Never bundled, never automatic. Release builds fail if `Jyst.app` or the DMG is over 25 MB (`docs/SPEC.md` §4, §13).
-- **Releases:** Homebrew cask + notarized DMG via GitHub Actions. Developer ID signs, notarizes, staples. Sparkle 2 auto-updates deferred to v0.2.0.
+- **Releases:** v0.1.0 ships a DMG on GitHub Releases + a cask in Jyst's own Homebrew tap, not notarized, with first-open instructions and no paid Apple membership. Published only after the 20-call quality bar. Developer ID signing, notarization, and Sparkle 2 belong to an unscheduled signed release that starts only when the owner decides (`docs/SPEC.md` §2.1, §13).
 - **Swift toolchain:** `swift-tools-version: 6.2`, `swiftLanguageModes: [.v6]`, `.treatAllWarnings(as: .error)` per target, `platforms: [.macOS("14.2")]`. Strict concurrency complete.
 
 ## Key Features (v0.1.0 MVP Scope)
@@ -44,7 +44,7 @@
 2. **Call detection and dual auto-stop.** Native Zoom + native Teams via macOS power assertions (no Screen Recording, no Accessibility). Prompt to record + off-by-default auto-record toggle. Auto-end when the call process/assertion ends or silence timeout is reached. No-speech captures are discarded with a “Nothing recorded” notice.
 3. **On-device transcription and diarization.** Parakeet TDT 0.6B v3 via FluidAudio; language auto-detect with English fallback; independent ASR per lane. Sortformer diarization on Lane B only; labels `Speaker 1..N`. All processing and storage stays local.
 4. **Markdown output with custom templates.** Clean `.md` files to `~/Documents/Jyst/` (user-configurable, e.g., Obsidian vault) with YAML frontmatter (`format_version: 1`, `date`, `start`, `duration_minutes`, `app`, `speakers`, `language`), flat-only values, unknown-key tolerance, template variables, collision-safe filenames, and 7-day default audio retention.
-5. **Release pipeline.** GitHub Actions builds, Developer ID signs app, notarizes and staples the DMG, publishes the DMG, updates the Homebrew cask. Signing secrets live only in GitHub Actions secrets.
+5. **Free release.** One local script builds `Jyst.app` and the DMG and runs the size check. Published to GitHub Releases and Jyst's own Homebrew tap. No Developer ID, no notarization.
 
 ## Legal & Privacy Defaults
 - Subtle consent reminder during first-run onboarding: *“Please ensure you have permission from all participants before recording.”*
