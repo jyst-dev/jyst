@@ -456,10 +456,11 @@ Verbatim copies, each with attribution header and `THIRD-PARTY-NOTICES.md` entry
 
 ## 16. Testing (Automated Quality Gates)
 
-Jyst is a transcription product; silent model-quality regressions are the failure mode most likely to ship. The automated test strategy runs in three tiers:
+Jyst is a transcription product; silent model-quality regressions are the failure mode most likely to ship. A recording that is silent, incomplete, or out of step is the other. The automated test strategy runs in four tiers:
 
 - **Default tier** — pure Swift unit tests and the local `scripts/precheck.sh` (toolchain pins, build, tests, swift-format, Periphery). Runs on every revision, fast, no model required.
-- **Scenario tier** — in-process integration tests that swap the audio recorders and CoreAudio routing for canned-PCM fakes, replacing the manual Phase 2d smoke matrix. Runs as part of the default tier (committed fixtures ~1 MB total; under 100 ms).
+- **Scenario tier** — in-process integration tests that swap the audio recorders and CoreAudio routing for canned-PCM fakes. Proves the microphone choice and the fakes themselves; it does not record real audio, so it cannot show that capture works. Runs as part of the default tier (committed fixtures ~1 MB total; under 100 ms).
+- **Capture tier** — the capture rig (§16.6). Records real audio through both lane recorders and checks the files. Needs a real microphone and speakers; opt-in, not in `precheck.sh`. Run it after any change to capture.
 - **Opt-in tier** — the ASR-quality harness. Runs the full file → ASR → Markdown pipeline on a corpus of `<name>.wav` + `<name>.ref.txt` pairs and asserts Word Error Rate ≤ baseline. Needs the ~630 MB Parakeet model and a corpus; not in `precheck.sh`.
 
 ### 16.1 Headless driver
@@ -512,8 +513,19 @@ Custom corpora drop into `.local/testdata/corpus/` as `<stem>.wav` + `<stem>.ref
 
 The quality harness is **local-only**. GitHub-hosted macOS runners cannot reliably download the model, and the corpus is deliberately git-ignored. Same posture as `scripts/precheck.sh` — the merge gate is the author's machine. External contributors re-run the harness before opening a PR; when Jyst picks up a self-hosted Mac mini runner, the quality harness moves there alongside the rest of the local gate.
 
-### 16.6 Lane B (system audio) testing caveat
+### 16.6 Capture rig
 
-CATap on macOS 14.2+ requires the running binary to hold a **System Audio Recording** TCC grant. The grant is tied to the signing identity, not the user — `swift test` rebuilds `swiftpm-testing-helper` per run with an ad-hoc signature, so the automated Lane B round-trip test (`SystemAudioRoundTripTests`) usually sees a silent capture. The test detects this, exercises the full `SystemAudioRecorder` code path, and skips the WER assertion with a diagnostic print.
+```
+./scripts/capture-rig.sh [scenario ...] [--keep-audio]
+```
 
-Until the UI wiring lands (Lane B Phase 2), the real quality signal for Lane B is a manual smoke through `Jyst.app` once the user has granted SAR via the Getting Started flow (Phase 4 restores the row). The automated test still catches regressions in the capture plumbing — when a run of `JYST_ASR_TESTS=1 swift test` suddenly starts recording issues on `SystemAudioRoundTripTests`, that is a Lane B code regression; a silent-capture skip is business as usual.
+Records real audio with the shipped `MicRecorder` and `SystemAudioRecorder`, then checks `laneA.pcm` and `laneB.pcm` directly, without speech recognition.
+
+- **Lane B source:** a stand-in call app whose helper processes play a different frequency sweep for each participant.
+- **Lane A source:** sweeps played through the speakers, which the microphone hears in the room.
+- **Scenarios:** several participants, an audio process that starts mid-recording, a microphone change, and an output change.
+- **Checks:** every sweep is in the right lane; the local sweeps are not in Lane B; neither lane stops early; each lane keeps time and lines up with the other to within 0.2 s. A silent lane fails, and is never skipped.
+
+macOS ties the Microphone and System Audio Recording permissions to the app's signature. The script signs the rig with a certificate it creates in `.local/capture-rig/`, so the permissions are asked for once and survive rebuilds. `swift test` cannot do this, which is why the rig is a separate app.
+
+**What it does not cover:** call detection, `RecordingCoordinator`, real Zoom and Teams calls, and Bluetooth devices. Those still need a real call through `Jyst.app`.

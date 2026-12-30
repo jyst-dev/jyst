@@ -1,5 +1,6 @@
-// SPEC §16.2 scenario tier. Replaces the three Phase 2d AirPods
-// smoke scenarios with deterministic in-process tests.
+// SPEC §16.2 scenario tier. Covers the microphone choice in the three
+// Phase 2d AirPods scenarios. Nothing here records real audio: that is
+// the capture rig's job (SPEC §16.6).
 //
 // Scope: fixture PCM → lane recorder fake → on-disk byte formats;
 // scripted `AudioRouting` → `MicDeviceSelection` → picker decision.
