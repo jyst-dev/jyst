@@ -1,5 +1,6 @@
 import AVFoundation
 import AudioTapLib
+import CoreAudio
 import Foundation
 import os.log
 
@@ -140,7 +141,8 @@ public final class MicRecorder: LaneARecording, @unchecked Sendable {
         // handler is instrumented to tolerate a dropped leading tap
         // (`MicDeliveryMonitor`).
         lock.withLock {
-            writer = LaneAFileWriter(handle: newHandle)
+            writer = LaneAFileWriter(
+                handle: newHandle, recordingStart: AudioGetCurrentHostTime())
             handler = newHandler
             _rateMismatchLogged = false
             _state = .recording(startedAt: Date())

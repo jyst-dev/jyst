@@ -16,10 +16,20 @@ struct LaneAFileWriter {
 
     let handle: FileHandle
     private(set) var bytesWritten = 0
-    private var timeline = LaneTimeline(sampleRate: MicRecorder.sampleRate)
+    private var timeline: LaneTimeline
+    private let writeData: (FileHandle, Data) throws -> Void
 
-    init(handle: FileHandle) {
+    /// `recordingStart` is the host time the recording began at. `writeData`
+    /// is for tests, which cannot fill up a disk.
+    init(
+        handle: FileHandle,
+        recordingStart: UInt64,
+        writeData: @escaping (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+    ) {
         self.handle = handle
+        self.writeData = writeData
+        timeline = LaneTimeline(
+            sampleRate: MicRecorder.sampleRate, recordingStart: Self.seconds(recordingStart))
     }
 
     /// Writes one block, and before it the silence for any time missing since
@@ -53,7 +63,14 @@ struct LaneAFileWriter {
 
     private mutating func append(_ samples: [Int16]) throws {
         let data = samples.withUnsafeBytes { Data($0) }
-        try handle.write(contentsOf: data)
+        do {
+            try writeData(handle, data)
+        } catch {
+            // Part of it may be in the file, even half a sample, which would
+            // turn everything after it into noise. Take that part out again.
+            try? handle.truncate(atOffset: UInt64(bytesWritten))
+            throw error
+        }
         bytesWritten += data.count
     }
 

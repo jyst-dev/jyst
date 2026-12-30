@@ -15,11 +15,15 @@ struct LaneTimeline {
     static let maxFirstBlockDelay = 3.0
 
     let sampleRate: Int
-    /// When the first sample in the file was recorded.
+    /// When the recording began. A microphone can take seconds to send its
+    /// first audio, and that wait is missing time like any other.
+    let recordingStart: Double
+    /// The time the file's first sample stands for.
     private var start: Double?
 
-    init(sampleRate: Int) {
+    init(sampleRate: Int, recordingStart: Double) {
         self.sampleRate = sampleRate
+        self.recordingStart = recordingStart
     }
 
     /// Silent frames to write before a block of `frames` whose first frame was
@@ -32,12 +36,11 @@ struct LaneTimeline {
         before recordedAt: Double, frames: Int, arrivedAt: Double, framesInFile: Int
     ) -> Int {
         let latest = arrivedAt - Double(frames) / Double(sampleRate)
-        let recorded = min(recordedAt, latest)
-        guard let start else {
-            let first = max(recorded, latest - Self.maxFirstBlockDelay)
-            start = first - Double(framesInFile) / Double(sampleRate)
-            return 0
-        }
+        var recorded = min(recordedAt, latest)
+        if start == nil { recorded = max(recorded, latest - Self.maxFirstBlockDelay) }
+        // The first block usually began just before the recording did.
+        let start = self.start ?? min(recorded, recordingStart)
+        self.start = start
         let missing = (recorded - start) * Double(sampleRate) - Double(framesInFile)
         guard missing >= Self.tolerance * Double(sampleRate) else { return 0 }
         return Int(missing.rounded())

@@ -17,11 +17,17 @@ import Testing
         let url: URL
         var writer: LaneAFileWriter
 
-        init() throws {
+        init(
+            writeData: @escaping (FileHandle, Data) throws -> Void = {
+                try $0.write(contentsOf: $1)
+            }
+        ) throws {
             url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("lane-a-\(UUID().uuidString).pcm")
             try Data().write(to: url)
-            writer = LaneAFileWriter(handle: try FileHandle(forWritingTo: url))
+            writer = LaneAFileWriter(
+                handle: try FileHandle(forWritingTo: url), recordingStart: Self.ticks(0),
+                writeData: writeData)
         }
 
         deinit {
@@ -105,6 +111,42 @@ import Testing
         #expect(isNear(try lane.samples().count, seconds: 5.1))
     }
 
+    @Test func aMicrophoneThatTakesSecondsToStartLeavesSilenceNotAnEarlyLane() throws {
+        let lane = try Lane()
+        #expect(isNear(try lane.block(recordedAt: 6), seconds: 6))
+        #expect(isNear(try lane.samples().count, seconds: 6.1))
+    }
+
+    @Test func aFirstBlockThatBeganJustBeforeTheRecordingAddsNothing() throws {
+        let lane = try Lane()
+        #expect(try lane.block(recordedAt: -0.08) == 0)
+        #expect(try lane.block(recordedAt: 0.02) == 0)
+    }
+
+    /// A full disk can take part of a block, here ending in half a sample.
+    @Test func aWriteThatFailsPartwayLeavesNoTraceAndIsMadeUpAsSilence() throws {
+        struct DiskFull: Error {}
+        nonisolated(unsafe) var isFull = false
+        let lane = try Lane { handle, data in
+            guard isFull else { return try handle.write(contentsOf: data) }
+            try handle.write(contentsOf: data.prefix(1_001))
+            throw DiskFull()
+        }
+        try lane.block(recordedAt: 0, level: 0.25)
+        isFull = true
+        for index in 1..<5 {
+            #expect(throws: DiskFull.self) { try lane.block(recordedAt: Double(index) * 0.1) }
+        }
+        isFull = false
+        try lane.block(recordedAt: 0.5, level: 0.75)
+
+        let samples = try lane.samples()
+        #expect(isNear(samples.count, seconds: 0.6))
+        #expect(samples.prefix(1_600).allSatisfy { $0 == Int16(0.25 * 32767) })
+        #expect(samples.suffix(1_600).allSatisfy { $0 == Int16(0.75 * 32767) })
+        #expect(samples.dropFirst(1_600).dropLast(1_600).allSatisfy { $0 == 0 })
+    }
+
     @Test func aTimestampFromTheFutureAddsNoMoreThanTheTimeThatPassed() throws {
         let lane = try Lane()
         try lane.block(recordedAt: 0)
@@ -130,7 +172,7 @@ import Testing
     /// An hour of ordinary recording, with the small errors real clocks have:
     /// nothing may be inserted, or every recording would have clicks in it.
     @Test func anOrdinaryRecordingGetsNoSilence() {
-        var timeline = LaneTimeline(sampleRate: Self.rate)
+        var timeline = LaneTimeline(sampleRate: Self.rate, recordingStart: 1_000)
         // The resampler holds back a few samples of the first block.
         var framesInFile = 0
         var inserted = 0
