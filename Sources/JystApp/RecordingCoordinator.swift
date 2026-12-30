@@ -55,9 +55,28 @@ final class RecordingCoordinator {
     private(set) var state: UIState = .idle {
         didSet {
             handleStateTransition(from: oldValue, to: state)
+            continuePendingQuit()
         }
     }
     private(set) var showsDiscardConfirmation: Bool = false
+
+    // MARK: - Quitting (SPEC §10.6)
+
+    /// True from **Transcribe and quit** until Jyst quits or the quit
+    /// is called off. The popover reads it for “Jyst will quit when
+    /// the note is saved.”
+    private(set) var isQuittingAfterNote: Bool = false
+    /// True while the quit dialog is up. The silence auto-stop pauses
+    /// meanwhile: the recording continues until the user chooses.
+    private var isQuitDialogOpen: Bool = false
+    /// When the user last chose **Keep recording**. Silence counts from
+    /// here at the earliest, so quiet time behind the dialog cannot end
+    /// the recording right after they asked to keep it.
+    private var keptRecordingAt: Date?
+    /// Set by `AppDelegate`; terminates the app.
+    var onShouldQuit: (@MainActor () -> Void)?
+    /// How long “Nothing recorded” stays up before a pending quit.
+    private static let nothingRecordedNoticeDuration: Duration = .seconds(3)
 
     /// Tracks whether `StatusItemController` currently has the
     /// popover visible — toggled by `popoverDidAppear*` /
@@ -302,6 +321,12 @@ final class RecordingCoordinator {
     /// always takes priority" explicitly reads the other direction;
     /// SPEC does not say to drop the prompt for the next call).
     private func settleAfterFlow() {
+        // A pending quit must not turn into a prompt or an automatic
+        // recording for whichever call is active now.
+        if isQuittingAfterNote {
+            state = .idle
+            return
+        }
         apply(CallDetectionReducer.settleAfterFlow(state: callDetection))
     }
 
@@ -635,6 +660,93 @@ final class RecordingCoordinator {
 
     func dismissDiscardConfirmation() {
         showsDiscardConfirmation = false
+    }
+
+    // MARK: - Quit actions (SPEC §10.6)
+
+    func quitDialogWillOpen() {
+        isQuitDialogOpen = true
+    }
+
+    func quitDialogDidClose() {
+        isQuitDialogOpen = false
+        keptRecordingAt = Date()
+    }
+
+    /// User chose **Transcribe and quit**. Stops like the Stop button;
+    /// `continuePendingQuit` quits once the note is saved.
+    func transcribeThenQuit() {
+        isQuittingAfterNote = true
+        if case .recording = state {
+            tapPrimary()
+        } else {
+            // The recording ended while the dialog was closing.
+            continuePendingQuit()
+        }
+    }
+
+    /// User chose **Quit without transcribing**. Deletes only the
+    /// recording in progress. Returns false when the audio could not
+    /// be deleted: the dialog promised it would be, so Jyst stays open
+    /// and says so.
+    func discardRecordingInProgress() -> Bool {
+        guard case .recording = state, let session else { return true }
+        tickerTask?.cancel()
+        tickerTask = nil
+        systemAudioRecorder?.stop()
+        // A failed stop only means the file was not closed cleanly,
+        // which does not matter for a file about to be deleted.
+        _ = try? recorder?.stop()
+        self.session = nil
+        recorder = nil
+        systemAudioRecorder = nil
+        signalMonitor = nil
+        laneHealth = .healthyBothLanes
+        do {
+            try FileManager.default.removeItem(at: session.directory)
+        } catch {
+            state = .error(
+                "The recording could not be deleted. \(error.localizedDescription)")
+            return false
+        }
+        state = .idle
+        return true
+    }
+
+    /// Runs after every state change while a quit is pending. Quitting
+    /// hops through a Task so the app never terminates from inside
+    /// `state.didSet`.
+    private func continuePendingQuit() {
+        guard isQuittingAfterNote else { return }
+        switch QuitFlow.step(after: quitProgress) {
+        case .wait:
+            break
+        case .quit:
+            Task { onShouldQuit?() }
+        case .quitAfterNotice:
+            onShouldPresentPopover?()
+            Task {
+                try? await Task.sleep(for: Self.nothingRecordedNoticeDuration)
+                guard isQuittingAfterNote, case .nothingRecorded = state else { return }
+                onShouldQuit?()
+            }
+        case .stayOpen(let showPopover):
+            isQuittingAfterNote = false
+            if showPopover { onShouldPresentPopover?() }
+        }
+    }
+
+    private var quitProgress: QuitFlow.Progress {
+        switch state {
+        case .stopping, .transcribing: return .working
+        case .idle: return .finished
+        case .nothingRecorded: return .nothingRecorded
+        case .speechModelNeeded, .downloadingModel, .downloadPaused: return .waitingForModel
+        case .error: return .failed
+        case .callDetected, .requestingPermission, .permissionDenied,
+            .systemAudioRecordingDenied, .startingUp, .recording:
+            return .superseded
+        }
     }
 
     // MARK: - Notes menu item
@@ -1114,6 +1226,7 @@ final class RecordingCoordinator {
         // recording." A mid-recording change in Settings does not
         // retroactively shorten/lengthen the current session.
         let autoStopSeconds = TimeInterval(settings.stopAfterSilenceSeconds)
+        keptRecordingAt = nil
         tickerTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
@@ -1137,7 +1250,10 @@ final class RecordingCoordinator {
                         // back to session-start when neither lane has
                         // ever delivered signal, so a muted-mic session
                         // doesn't record forever either.
-                        if monitor.timeSinceLastSignalEitherLane(at: now) >= autoStopSeconds {
+                        let silence = min(
+                            monitor.timeSinceLastSignalEitherLane(at: now),
+                            self.keptRecordingAt.map(now.timeIntervalSince) ?? .infinity)
+                        if !self.isQuitDialogOpen, silence >= autoStopSeconds {
                             // Cancel the ticker in-line before
                             // spawning the stop task so a subsequent
                             // tick can never schedule a second

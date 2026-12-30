@@ -266,7 +266,7 @@ Sentence case for all labels. Except for the two strings locked in §10.2 and §
 Reference: [`docs/design/quit-light.png`](design/quit-light.png), [`docs/design/quit-dark.png`](design/quit-dark.png).
 
 - Closing the popover never affects a recording.
-- **Quitting while recording asks first.** Recording continues until the user chooses:
+- **Quitting while recording asks first.** Recording continues until the user chooses, so the silence timeout (§6.3) pauses while the dialog is open and starts again after **Keep recording**:
 
 | Button | What happens |
 | --- | --- |
@@ -276,7 +276,7 @@ Reference: [`docs/design/quit-light.png`](design/quit-light.png), [`docs/design/
 
 - **Dialog copy:** title “Quit while recording?”, text “Jyst has recorded 41 minutes of this Zoom call. If you quit without transcribing, no note will be saved and the audio will be deleted.” Use the real duration and app; under one minute, say “less than a minute”. The wording may be refined, but it must always say that the audio will be deleted.
 - **If the speech model is not downloaded,** the dialog adds: “The speech model is not downloaded yet, so your note will be created after you download it.”
-- **After Transcribe and quit,** the popover shows the Transcribing state with “Jyst will quit when the note is saved.” A no-speech result (§6.3) quits after showing “Nothing recorded”. If the speech model is not downloaded yet, Jyst quits right away. The next time it opens, it shows the Speech model needed state (§10.5) and transcribes once the model is downloaded.
+- **After Transcribe and quit,** the popover shows the Transcribing state with “Jyst will quit when the note is saved.” A no-speech result (§6.3) quits after showing “Nothing recorded”. If the speech model is not downloaded yet, Jyst quits right away. The next time it opens, it shows the Speech model needed state (§10.5) and transcribes once the model is downloaded. If transcription fails, Jyst stays open and shows what went wrong; the audio is kept.
 - **Quitting while transcribing, with no active recording,** needs no confirmation. The audio is kept and transcription resumes the next time Jyst opens.
 - **Log out, restart, shut down, or a crash** must not lose a recording. Jyst does not hold up the system with the dialog: it keeps the audio already on disk and transcribes it the next time it opens.
 - **Only the user can discard a recording that has not been transcribed yet.** Until then, its audio is never deleted automatically, whichever retention option is chosen (§9.5). It survives a crash, log out, restart, shutdown, or quitting while transcribing. *Quit without transcribing* is the one explicit discard, and it applies only to the recording in progress, not to earlier ones still waiting. Once transcription has run, a recording with no recognized speech is deleted automatically (§6.3, §9.5).

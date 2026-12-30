@@ -22,6 +22,7 @@
 
 import AppKit
 import JystAppCore
+import JystTranscription
 import SwiftUI
 
 @main
@@ -65,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var onboardingCoordinator: OnboardingCoordinator?
     private var settingsWindow: NSWindow?
     private var activationTask: Task<Void, Never>?
+    private var isQuitDialogOpen = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The Jyst mark becomes the Dock icon during any `.regular`
@@ -92,10 +94,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         coordinator.onShouldPresentSettingsWindow = { [weak self] in
             self?.showSettingsWindow()
         }
+        coordinator.onShouldQuit = {
+            NSApplication.shared.terminate(nil)
+        }
 
         let completed =
             UserDefaults.standard.bool(forKey: OnboardingCoordinator.onboardingCompletedKey)
         if !completed { showOnboarding() }
+    }
+
+    // MARK: - Quitting (SPEC §10.6)
+
+    /// Every way of quitting lands here: the popover row, Cmd+Q, the
+    /// Dock, AppleScript, and log out, restart, or shut down.
+    func applicationShouldTerminate(
+        _ sender: NSApplication
+    ) -> NSApplication.TerminateReply {
+        var isRecording = false
+        if case .recording = coordinator.state { isRecording = true }
+
+        switch QuitFlow.decide(
+            isRecording: isRecording,
+            isSystemQuit: Self.isSystemQuit,
+            isDialogOpen: isQuitDialogOpen
+        ) {
+        case .quitNow:
+            return .terminateNow
+        case .ignore:
+            return .terminateCancel
+        case .ask:
+            // AppKit drops any quit that arrives while this method is
+            // still running, so a dialog opened from here would hold up
+            // a log out. Cancel this quit and ask right after instead.
+            // `RunLoop.perform` rather than a Task: a modal loop inside
+            // a main-queue block would freeze the main actor.
+            isQuitDialogOpen = true
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated { self?.askBeforeQuitting() }
+            }
+            return .terminateCancel
+        }
+    }
+
+    private func askBeforeQuitting() {
+        guard case .recording(_, let elapsed, let bundleIdentifier) = coordinator.state else {
+            // The recording ended in between, so nothing is left to ask.
+            isQuitDialogOpen = false
+            NSApp.terminate(nil)
+            return
+        }
+
+        // The popover floats at status-bar level and swallows Esc.
+        statusItemController?.closePopover()
+
+        let alert = NSAlert()
+        alert.messageText = QuitFlow.dialogTitle
+        alert.informativeText = QuitFlow.dialogText(
+            elapsed: elapsed,
+            bundleIdentifier: bundleIdentifier,
+            isModelDownloaded: SpeechModel.isDownloaded() && DiarizationModel.isDownloaded()
+        )
+        alert.addButton(withTitle: "Transcribe and quit")
+        alert.addButton(withTitle: "Quit without transcribing")
+        alert.addButton(withTitle: "Keep recording").keyEquivalent = "\u{1b}"
+        // Modal windows block termination by default, which would also
+        // hold up a log out that starts while this is open.
+        alert.window.preventsApplicationTerminationWhenModal = false
+
+        coordinator.quitDialogWillOpen()
+        // Same accessory-app workaround as `showSettingsWindow()`.
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        isQuitDialogOpen = false
+        coordinator.quitDialogDidClose()
+
+        switch response {
+        case .alertFirstButtonReturn:
+            coordinator.transcribeThenQuit()
+            statusItemController?.showPopover()
+        case .alertSecondButtonReturn:
+            if coordinator.discardRecordingInProgress() {
+                NSApp.terminate(nil)
+            } else {
+                statusItemController?.showPopover()
+            }
+        default:
+            break
+        }
+    }
+
+    /// True when macOS is logging out, restarting, or shutting down.
+    /// Only those quit events carry a reason; Cmd+Q, the Dock, and
+    /// AppleScript send none.
+    private static var isSystemQuit: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+            event.eventID == AEEventID(kAEQuitApplication)
+        else { return false }
+        let reason = AEKeyword(kAEQuitReason)
+        return event.attributeDescriptor(forKeyword: reason) != nil
+            || event.paramDescriptor(forKeyword: reason) != nil
     }
 
     /// Opens the Settings window, or brings the existing one to the
