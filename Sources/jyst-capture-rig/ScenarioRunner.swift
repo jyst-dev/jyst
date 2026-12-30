@@ -12,24 +12,19 @@ struct ScenarioRunner {
     let workDirectory: URL
     let backup: DeviceBackup
 
-    struct Result: Codable {
-        let scenario: String
-        let summary: String
-        let skipped: String?
-        let checks: [Evaluation.Check]
-        var passed: Bool { skipped == nil && checks.allSatisfy(\.passed) }
+    enum Outcome {
+        case checked([Evaluation.Check])
+        case skipped(String)
     }
 
-    func run(_ scenario: Scenario) async throws -> Result {
+    func run(_ scenario: Scenario) async throws -> Outcome {
         var change: (role: AudioDevices.Role, uid: String, at: Double)?
         if let planned = scenario.change {
             let role: AudioDevices.Role = planned.kind == .microphone ? .microphone : .output
             guard
                 let other = try AudioDevices.alternative(to: AudioDevices.current(role), role: role)
             else {
-                return Result(
-                    scenario: scenario.name, summary: scenario.summary,
-                    skipped: "needs a second wired \(role.rawValue)", checks: [])
+                return .skipped("needs a second wired \(role.rawValue)")
             }
             change = (role, other.uid, planned.at)
         }
@@ -108,9 +103,7 @@ struct ScenarioRunner {
             scenario: scenario,
             laneA: try Self.loadInt16(laneAURL), laneB: try Self.loadFloat32(laneBURL),
             eventsStart: eventsStart - recordingStart, stop: stop - recordingStart)
-        return Result(
-            scenario: scenario.name, summary: scenario.summary, skipped: nil,
-            checks: evaluation.checks)
+        return .checked(evaluation.checks)
     }
 
     private var helperPath: String {

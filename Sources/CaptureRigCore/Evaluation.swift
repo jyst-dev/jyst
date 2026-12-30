@@ -2,7 +2,7 @@ import Foundation
 
 /// Checks two recorded lanes against what the scenario played.
 public struct Evaluation: Sendable {
-    public struct Check: Sendable, Codable, Equatable {
+    public struct Check: Sendable, Equatable {
         public let name: String
         public let passed: Bool
         public let detail: String
@@ -21,10 +21,8 @@ public struct Evaluation: Sendable {
     static let roomCorrelation = 0.12
 
     public let checks: [Check]
-    public var passed: Bool { checks.allSatisfy(\.passed) }
 
     private struct Located {
-        let marker: Marker
         /// Lane position minus the time the marker played. Constant while a
         /// lane keeps time, and equal in both lanes when they are aligned.
         let shift: Double
@@ -59,9 +57,7 @@ public struct Evaluation: Sendable {
                     continue
                 }
                 weakest = min(weakest, match.correlation)
-                found.append(
-                    Located(
-                        marker: event.marker, shift: match.position - (eventsStart + event.at)))
+                found.append(Located(shift: match.position - (eventsStart + event.at)))
             }
             let detail =
                 missing.isEmpty

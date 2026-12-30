@@ -10,9 +10,33 @@ import AVFoundation
 import CaptureRigCore
 import Foundation
 
-private struct Report: Codable {
-    var error: String?
-    var results: [ScenarioRunner.Result] = []
+/// Text for scripts/capture-rig.sh to print. The last line is the verdict,
+/// because `open` does not pass on the rig's exit status.
+private struct Report {
+    private var lines: [String] = []
+    private var passed = true
+
+    var text: String {
+        (lines + ["", passed ? "PASSED" : "FAILED", ""]).joined(separator: "\n")
+    }
+
+    mutating func add(_ scenario: Scenario, _ outcome: ScenarioRunner.Outcome) {
+        lines += ["", "\(scenario.name): \(scenario.summary)"]
+        switch outcome {
+        case .skipped(let reason):
+            lines.append("  SKIP  \(reason)")
+        case .checked(let checks):
+            for check in checks {
+                lines.append("  \(check.passed ? "ok  " : "FAIL")  \(check.name): \(check.detail)")
+                passed = passed && check.passed
+            }
+        }
+    }
+
+    mutating func stop(_ problem: String) {
+        lines += ["", "Stopped: \(problem)"]
+        passed = false
+    }
 }
 
 private func fail(_ message: String) -> Never {
@@ -24,22 +48,24 @@ private func fail(_ message: String) -> Never {
 private func runScenarios(
     workDirectory: URL, fakeCallApp: URL, names: [String], backup: DeviceBackup
 ) async -> Report {
+    var report = Report()
     let unknown = names.filter { name in !Scenario.all.contains { $0.name == name } }
     guard unknown.isEmpty else {
-        return Report(error: "unknown scenario: \(unknown.joined(separator: ", "))")
+        report.stop("unknown scenario: \(unknown.joined(separator: ", "))")
+        return report
     }
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
-        return Report(error: "Microphone is not allowed for CaptureRig in System Settings")
+        report.stop("Microphone is not allowed for CaptureRig in System Settings")
+        return report
     }
     let runner = ScenarioRunner(
         fakeCallApp: fakeCallApp, workDirectory: workDirectory, backup: backup)
-    var report = Report()
     do {
         for scenario in Scenario.all where names.isEmpty || names.contains(scenario.name) {
-            report.results.append(try await runner.run(scenario))
+            report.add(scenario, try await runner.run(scenario))
         }
     } catch {
-        report.error = "\(error)"
+        report.stop("\(error)")
     }
     return report
 }
@@ -72,10 +98,8 @@ case "run" where arguments.count >= 3:
             workDirectory: workDirectory, fakeCallApp: URL(fileURLWithPath: arguments[2]),
             names: Array(arguments.dropFirst(3)), backup: backup)
         do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(report).write(
-                to: workDirectory.appendingPathComponent("report.json"), options: .atomic)
+            try Data(report.text.utf8).write(
+                to: workDirectory.appendingPathComponent("report.txt"), options: .atomic)
         } catch {
             fail("could not write the report: \(error)")
         }

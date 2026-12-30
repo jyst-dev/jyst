@@ -114,30 +114,17 @@ clean_up() {
 clean_up
 trap clean_up EXIT
 
-rm -f "$WORK_DIR/report.json"
+REPORT="$WORK_DIR/report.txt"
+rm -f "$REPORT"
 : >"$WORK_DIR/stderr.log"
 # `open` makes macOS check the rig's own permissions, not the terminal's.
 open -W -n -g --stderr "$WORK_DIR/stderr.log" "$RIG_APP" \
     --args run "$WORK_DIR" "$FAKE_CALL_APP" ${SCENARIOS[@]+"${SCENARIOS[@]}"}
 cat "$WORK_DIR/stderr.log" >&2
 
-python3 - "$WORK_DIR/report.json" <<'PY'
-import json, sys
-try:
-    with open(sys.argv[1]) as f:
-        report = json.load(f)
-except FileNotFoundError:
-    sys.exit("capture rig: stopped without writing a report")
-failed = False
-for result in report["results"]:
-    skipped = result.get("skipped")
-    print(f"\n{result['scenario']}: {result['summary']}")
-    if skipped:
-        print(f"  SKIP  {skipped}")
-    for check in result["checks"]:
-        failed |= not check["passed"]
-        print(f"  {'ok  ' if check['passed'] else 'FAIL'}  {check['name']}: {check['detail']}")
-if report.get("error"):
-    sys.exit(f"\ncapture rig: {report['error']}")
-sys.exit(1 if failed else 0)
-PY
+if [[ ! -f "$REPORT" ]]; then
+    echo "capture rig: stopped without writing a report" >&2
+    exit 1
+fi
+cat "$REPORT"
+[[ "$(tail -n 1 "$REPORT")" == PASSED ]]
