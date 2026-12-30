@@ -79,9 +79,8 @@ public final class SystemAudioRecorder: LaneBRecording, @unchecked Sendable {
     /// `ChromiumHelperFilter.tapSelection`. Logs that need the
     /// actual tap set should rely on the vendored package's own
     /// `"App audio tap: N PID(s) [...]"` entry, which is written
-    /// at start time. When built with `init(targetPID:)` — the
-    /// self-tap path used by the opt-in Lane B round-trip test —
-    /// the tap covers this single PID.
+    /// at start time. When built with `init(targetPID:)`, the tap
+    /// covers this single PID.
     public let targetPID: pid_t
     /// Where the Float32 LE PCM lands. Caller owns the directory;
     /// `SystemAudioRecorder` creates the file with mode `0o600`.
@@ -100,10 +99,8 @@ public final class SystemAudioRecorder: LaneBRecording, @unchecked Sendable {
     ///     because Zoom's call audio comes from `caphost.app`
     ///     under `Contents/Frameworks/`.
     ///
-    ///   - `init(targetPID:)` returns a single-element list. Used by
-    ///     the opt-in round-trip test, which taps `/usr/bin/afplay`;
-    ///     `afplay` has no `.app` bundle to enumerate, and the test
-    ///     already knows the exact PID to cover.
+    ///   - `init(targetPID:)` returns a single-element list, for a
+    ///     caller that already knows the exact PID to cover.
     ///
     /// The closure runs on the caller's thread inside `start()`.
     private let pidResolver: @Sendable () -> [pid_t]
@@ -185,10 +182,8 @@ public final class SystemAudioRecorder: LaneBRecording, @unchecked Sendable {
     }
 
     /// Direct-PID init: tap exactly `targetPID` without consulting
-    /// any bundle. Two production callers:
+    /// any bundle. One production caller:
     ///
-    ///   - The opt-in Lane B round-trip test taps `/usr/bin/afplay`
-    ///     (no `.app` bundle to enumerate).
     ///   - The Settings "Check now" button taps `getpid()` as a
     ///     cheap probe of the current SAR TCC grant — the HAL rejects
     ///     the create with `kAudioHardwareNoAccessError` on a denied
