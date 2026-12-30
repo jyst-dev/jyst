@@ -164,6 +164,22 @@ final class RecordingCoordinator {
     /// uncluttered.
     var onShouldDismissPopover: (@MainActor () -> Void)?
 
+    /// Set by `AppDelegate` so the popover's "Settings…" row can
+    /// open the Settings window. We route through a callback rather
+    /// than SwiftUI's `Settings { }` scene because Jyst runs as
+    /// `.accessory` (LSUIElement = YES); accessory apps have no
+    /// visible main menu, so the `showSettingsWindow:` selector that
+    /// the `Settings { }` scene installs there never reaches the
+    /// responder chain and the shortcut silently no-ops.
+    ///
+    /// User-initiated only: the popover (the sole caller today)
+    /// cannot appear before `applicationDidFinishLaunching` wires
+    /// this callback, so no pending-open buffer is needed. If a
+    /// future change auto-opens Settings — e.g. from a deep link or
+    /// a `.callDetected` → Settings pivot — add a `pendingSettingsOpen`
+    /// buffer parallel to `pendingPopoverOpen`.
+    var onShouldPresentSettingsWindow: (@MainActor () -> Void)?
+
     /// Countdown shown in the Not-now row of the `.callDetected`
     /// popover (SPEC §10.5, Issue #39). Driven by `callDetectedTimer`
     /// and the `callDetectedTickerTask` below. Nil whenever the timer
@@ -522,6 +538,52 @@ final class RecordingCoordinator {
             return
         }
         NSWorkspace.shared.open(url)
+    }
+
+    /// Settings "Check now" probe for System Audio Recording.
+    ///
+    /// macOS has no pre-query TCC API for SAR, so the only way to
+    /// learn the current grant is to attempt a tap. We briefly open a
+    /// self-tap (tap target == our own PID, no output audio needed)
+    /// and inspect the outcome:
+    ///
+    ///   - start() succeeds → `.allowed`, persisted and reflected in
+    ///     the Settings badge.
+    ///   - start() throws `systemAudioRecordingDenied` → `.denied`,
+    ///     persisted.
+    ///   - any other error → return nil, do not clobber the persisted
+    ///     state, so a transient HAL glitch (e.g. the output device
+    ///     changed mid-probe) does not downgrade a previously-known
+    ///     good status.
+    ///
+    /// Runs the actual `SystemAudioRecorder.start()` on a detached
+    /// task because tap creation touches CoreAudio and should not
+    /// stall the Settings window's run loop. Writes `settings
+    /// .lastKnownSARStatus` on the main actor on return.
+    @discardableResult
+    func probeSystemAudioPermission() async -> PermissionDiagnostics.SARLastOutcome? {
+        let probeURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("jyst-sar-probe-\(UUID().uuidString).pcm")
+        let outcome = await Task.detached(priority: .userInitiated) {
+            () -> PermissionDiagnostics.SARLastOutcome? in
+            let recorder = SystemAudioRecorder(targetPID: getpid(), outputURL: probeURL)
+            do {
+                try recorder.start()
+                recorder.stop()
+                try? FileManager.default.removeItem(at: probeURL)
+                return .allowed
+            } catch SystemAudioRecorder.Error.systemAudioRecordingDenied {
+                try? FileManager.default.removeItem(at: probeURL)
+                return .denied
+            } catch {
+                try? FileManager.default.removeItem(at: probeURL)
+                return nil
+            }
+        }.value
+        if let outcome {
+            settings.lastKnownSARStatus = outcome
+        }
+        return outcome
     }
 
     func dismissError() {

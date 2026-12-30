@@ -8,8 +8,12 @@
 //
 // `.formStyle(.grouped)` gives the stacked card look from the mocks
 // (single-column, visually grouped sections, matching the system
-// Settings app). Window chrome / standard close-box come from the
-// enclosing `Settings { }` scene in `JystApp.swift`.
+// Settings app). Each labelled row uses `LabeledContent` (macOS 13+)
+// so the control hugs the trailing edge the way the macOS Settings
+// app does — a bare `HStack { Text; Spacer; Control }` places the
+// control at the Spacer's end, not the Section card's right edge.
+// Window chrome / standard close-box come from the AppKit NSWindow
+// `AppDelegate.showSettingsWindow()` creates for us.
 
 import AVFoundation
 import AppKit
@@ -29,6 +33,12 @@ struct SettingsView: View {
     /// we don't hit CoreAudio on every re-render.
     @State private var inputDevices: [AudioRouteDetection.Device] = []
 
+    /// Bumped to force a re-read of `AVCaptureDevice.authorizationStatus`
+    /// after the user clicks the mic "Allow Access" button. The call is
+    /// synchronous, but SwiftUI doesn't observe TCC state changes, so
+    /// we need an explicit re-render trigger.
+    @State private var micStatusRefresh = 0
+
     /// Injectable so tests / previews don't have to touch CoreAudio.
     /// Production call reads `AudioRouteDetection.allInputDevices()`.
     var listInputDevices: () -> [AudioRouteDetection.Device] = {
@@ -46,6 +56,16 @@ struct SettingsView: View {
         }
     }
 
+    /// Injectable TCC request. Production call prompts the user via
+    /// `AVCaptureDevice.requestAccess(for: .audio)` and resolves with
+    /// the user's choice. A `false` result is also returned when the
+    /// mic permission is already `denied` with no re-prompt available
+    /// — the caller only uses this closure in the `.notCheckedYet`
+    /// path to avoid showing a dead button in the denied state.
+    var requestMicAuthorization: () async -> Bool = {
+        await AVCaptureDevice.requestAccess(for: .audio)
+    }
+
     var body: some View {
         Form {
             recordingSection
@@ -54,9 +74,17 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .frame(width: 520, height: 560)
+        // Both dimensions are fixed. Dropping `height:` crashes the
+        // app on Settings open — `.formStyle(.grouped)` has an
+        // ambiguous intrinsic height, and with
+        // `sizingOptions = .preferredContentSize` on the hosting
+        // controller the window and view keep renegotiating sizes
+        // until AppKit throws inside `_postWindowNeedsUpdateConstraints`.
+        // 500 pt is the current content height (3 sections, ~3 rows
+        // each); when a row is added, bump this with the layout.
+        .frame(width: 520, height: 500)
         .navigationTitle("Jyst Settings")
-        .onAppear { inputDevices = listInputDevices() }
+        .onAppear { refreshInputDevices() }
         .task {
             // Refresh when CoreAudio signals a hardware-change (device
             // plug/unplug, default-device change). Avoids polling and
@@ -64,8 +92,26 @@ struct SettingsView: View {
             for await _ in NotificationCenter.default.notifications(
                 named: .init("com.apple.audio.hardware.change"))
             {
-                inputDevices = listInputDevices()
+                refreshInputDevices()
             }
+        }
+    }
+
+    /// Re-enumerate inputs and reset `settings.micDeviceUID` if its
+    /// value is no longer selectable in the picker — because the
+    /// device was unplugged, OR because it is a virtual device the
+    /// `pickableInputDevices` filter now drops. Without this, a user
+    /// whose defaults carried a UID like "Microsoft Teams Audio"
+    /// would see an empty Picker with no selection highlighted, while
+    /// the recording pipeline silently still routed to that UID.
+    private func refreshInputDevices() {
+        let devices = listInputDevices()
+        inputDevices = devices
+        let pickable = devices.filter { $0.transport != .virtual }
+        if let uid = settings.micDeviceUID,
+            !pickable.contains(where: { $0.uid == uid })
+        {
+            settings.micDeviceUID = nil
         }
     }
 
@@ -75,26 +121,34 @@ struct SettingsView: View {
     private var recordingSection: some View {
         Section("Recording") {
             // Microphone — picker with "System default" + enumerated inputs.
-            // Caption underneath explains the AirPods guard (SPEC §6.5).
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Microphone")
-                    Spacer()
-                    Picker("", selection: micBinding) {
-                        Text("System default").tag(String?.none)
-                        ForEach(inputDevices, id: \.uid) { device in
-                            Text(device.name).tag(String?.some(device.uid))
-                        }
+            // The SPEC §6.5 AirPods caveat moves off the row into an
+            // (i) popover so the row stays single-line; the picker gets
+            // the full width to show long device names without clipping.
+            // Virtual input devices installed by Teams/Zoom/BlackHole are
+            // filtered out: they loop a user's own audio back as an "input"
+            // and selecting one as a mic silently captures the wrong
+            // channel.
+            LabeledContent {
+                // No `.frame(maxWidth:)` here — `LabeledContent` already
+                // sizes the trailing column to the row's available
+                // width. Constraining the Picker made it visibly
+                // narrower than the "Stop after silence" picker below.
+                Picker("", selection: micBinding) {
+                    Text("System default").tag(String?.none)
+                    ForEach(pickableInputDevices, id: \.uid) { device in
+                        Text(device.name).tag(String?.some(device.uid))
                     }
-                    .labelsHidden()
-                    .frame(maxWidth: 220)
                 }
-                Text(
-                    "With AirPods and other Bluetooth headphones, Jyst uses the "
-                        + "Mac's built-in microphone."
-                )
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .labelsHidden()
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Microphone")
+                    InfoPopover(
+                        text:
+                            "With AirPods and other Bluetooth headphones, Jyst uses the "
+                            + "Mac's built-in microphone."
+                    )
+                }
             }
 
             Toggle(
@@ -108,6 +162,14 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    /// `inputDevices` minus virtual devices (Microsoft Teams Audio,
+    /// Zoom Audio Device, BlackHole, Loopback …). Those are output
+    /// loopbacks or inter-app bridges, never the user's microphone;
+    /// listing them in a mic picker is only ever a footgun.
+    private var pickableInputDevices: [AudioRouteDetection.Device] {
+        inputDevices.filter { $0.transport != .virtual }
     }
 
     private var micBinding: Binding<String?> {
@@ -132,16 +194,18 @@ struct SettingsView: View {
     @ViewBuilder
     private var notesAndAudioSection: some View {
         Section("Notes and audio") {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Save notes in")
-                Spacer()
-                Text(displayedNotesFolder)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Button("Choose…") {
-                    chooseNotesFolder()
+            LabeledContent {
+                HStack(spacing: 8) {
+                    Text(displayedNotesFolder)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Button("Choose…") {
+                        chooseNotesFolder()
+                    }
                 }
+            } label: {
+                Text("Save notes in")
             }
 
             // "Delete recordings" + "Notes are always kept." caption
@@ -185,25 +249,70 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var permissionsSection: some View {
+        // Read through `micStatusRefresh` so SwiftUI re-evaluates this
+        // row when the mic Allow button updates TCC state — the
+        // bump is harmless when the status is unchanged.
+        let _ = micStatusRefresh
         Section("Permissions") {
             PermissionRow(
                 label: "Microphone",
                 status: PermissionDiagnostics.micStatus(
                     fromAuthorizationStatus: micAuthorizationStatus()),
-                openSettings: coordinator.openMicrophoneSettings
+                undecidedText: "Not granted yet",
+                primaryActionLabel: "Allow Access",
+                primaryActionBusyLabel: "Requesting…",
+                // `requestAccess(for: .audio)` only prompts in the
+                // `.notDetermined` state; on a prior deny it returns
+                // immediately with `false`. Hiding the button on
+                // denial avoids a dead-UI click — the user takes the
+                // "Open System Settings" path instead.
+                showPrimaryActionWhenDenied: false,
+                openSettings: coordinator.openMicrophoneSettings,
+                primaryAction: {
+                    _ = await requestMicAuthorization()
+                    micStatusRefresh &+= 1
+                    // Re-surface Settings — the TCC prompt stole focus.
+                    reactivateSettingsWindow()
+                }
             )
             PermissionRow(
                 label: "System Audio Recording",
                 status: PermissionDiagnostics.sarStatus(
                     fromLastOutcome: settings.lastKnownSARStatus),
-                openSettings: coordinator.openSystemAudioRecordingSettings
+                undecidedText: "Not checked",
+                primaryActionLabel: "Check now",
+                primaryActionBusyLabel: "Checking…",
+                // SAR has no pre-query API; re-checking after the user
+                // flips the grant in System Settings is the only way
+                // to refresh the badge without restarting a session.
+                showPrimaryActionWhenDenied: true,
+                openSettings: coordinator.openSystemAudioRecordingSettings,
+                primaryAction: {
+                    await coordinator.probeSystemAudioPermission()
+                    // The SAR probe opens an AudioTap, which triggers
+                    // a TCC prompt on the first grant — the prompt
+                    // steals focus and macOS returns it to whichever
+                    // app was behind Jyst when the prompt dismissed.
+                    // Re-activate so the Settings window comes back
+                    // to the front with the updated badge.
+                    reactivateSettingsWindow()
+                }
             )
-            HStack(alignment: .firstTextBaseline) {
-                Text("Consent notice")
-                Spacer()
+            LabeledContent {
                 CopyConsentButton()
+            } label: {
+                Text("Consent notice")
             }
         }
+    }
+
+    /// Bring the Settings window (and Jyst itself) back to the front
+    /// after a TCC prompt or other focus-stealing modal. Safe to call
+    /// if the window is already frontmost — it just re-activates the
+    /// app. `.accessory` apps don't auto-reactivate after a prompt
+    /// dismiss the way `.regular` apps do.
+    private func reactivateSettingsWindow() {
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 
@@ -212,16 +321,60 @@ struct SettingsView: View {
 private struct PermissionRow: View {
     let label: String
     let status: PermissionDiagnostics.Status
+    /// Row-specific wording for `.notCheckedYet`. Mic uses
+    /// "Not granted yet" (TCC will prompt on first Start); SAR uses
+    /// "Not checked" (no pre-query API, probe required).
+    let undecidedText: String
+    /// Button title for `primaryAction` in its idle state.
+    /// Mic row: "Allow Access" (triggers the TCC prompt). SAR row:
+    /// "Check now" (runs a self-tap probe).
+    let primaryActionLabel: String
+    /// Button title while the action is in flight.
+    let primaryActionBusyLabel: String
+    /// True when `primaryAction` is meaningful even if TCC is already
+    /// denied. The SAR probe re-verifies the current grant and is
+    /// useful after the user grants in System Settings (probe flips
+    /// the badge back to green without a restart); the mic
+    /// `requestAccess` path is a no-op on prior denial and must stay
+    /// hidden there so the user is not given a dead button.
+    let showPrimaryActionWhenDenied: Bool
     let openSettings: () -> Void
+    /// If present, renders a button that runs a user-explicit
+    /// permission action. Shown only when `status` is not `.allowed`,
+    /// so a granted row collapses to the green badge. The denied case
+    /// is gated by `showPrimaryActionWhenDenied` (see docstring).
+    let primaryAction: (() async -> Void)?
+
+    @State private var isBusy = false
+
+    private var shouldShowPrimaryAction: Bool {
+        switch status {
+        case .notCheckedYet: return primaryAction != nil
+        case .notAllowed: return primaryAction != nil && showPrimaryActionWhenDenied
+        case .allowed: return false
+        }
+    }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label)
-            Spacer()
-            statusBadge
-            if status == .notAllowed {
-                Button("Open System Settings", action: openSettings)
+        LabeledContent {
+            HStack(spacing: 8) {
+                statusBadge
+                if let primaryAction, shouldShowPrimaryAction {
+                    Button(isBusy ? primaryActionBusyLabel : primaryActionLabel) {
+                        Task {
+                            isBusy = true
+                            await primaryAction()
+                            isBusy = false
+                        }
+                    }
+                    .disabled(isBusy)
+                }
+                if status == .notAllowed {
+                    Button("Open System Settings", action: openSettings)
+                }
             }
+        } label: {
+            Text(label)
         }
     }
 
@@ -237,9 +390,42 @@ private struct PermissionRow: View {
                 .labelStyle(.titleAndIcon)
                 .foregroundStyle(.orange)
         case .notCheckedYet:
-            Text("Not checked yet")
+            Text(undecidedText)
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+// MARK: - Info popover
+
+/// Small (i) button used to park a one-line explanatory note off the
+/// main row. Click to open; tap outside to close. Matches the pattern
+/// macOS System Settings uses for the "ⓘ" buttons next to a toggle.
+private struct InfoPopover: View {
+    let text: String
+    @State private var isShown = false
+
+    var body: some View {
+        Button {
+            isShown.toggle()
+        } label: {
+            Image(systemName: "info.circle")
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isShown, arrowEdge: .bottom) {
+            // `fixedSize(horizontal: false, vertical: true)` lets the
+            // popover wrap the body to the given width instead of
+            // truncating to a single line (the popover would otherwise
+            // inherit the label's own narrow intrinsic size).
+            Text(text)
+                .font(.callout)
+                .multilineTextAlignment(.leading)
+                .frame(width: 260, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
+        }
+        .help(text)
     }
 }
 
