@@ -147,6 +147,24 @@ let package = Package(
             ],
             swiftSettings: swiftSettings
         ),
+        // Capture test rig (SPEC §16). Records real audio through both
+        // lane recorders; run it with `scripts/capture-rig.sh`. Not part
+        // of the shipped app. The checks live in CaptureRigCore so the
+        // default test tier can prove they fail on a damaged recording.
+        .target(
+            name: "CaptureRigCore",
+            swiftSettings: swiftSettings
+        ),
+        .executableTarget(
+            name: "jyst-capture-rig",
+            dependencies: ["CaptureRigCore", "JystAudio"],
+            swiftSettings: swiftSettings
+        ),
+        .testTarget(
+            name: "CaptureRigCoreTests",
+            dependencies: ["CaptureRigCore"],
+            swiftSettings: swiftSettings
+        ),
         // Opt-in ASR-quality tests (SPEC §16). Default `swift test`
         // skips every @Test here via `JYST_ASR_TESTS != "1"` because
         // they need the ~630 MB Parakeet model and a local corpus
@@ -161,7 +179,6 @@ let package = Package(
         .testTarget(
             name: "JystAsrQualityTests",
             dependencies: [
-                "JystAudio",
                 "JystCore",
                 "JystTranscription",
             ],
