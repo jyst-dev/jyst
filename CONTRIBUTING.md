@@ -11,7 +11,8 @@ Jyst is maintained with a strict focus on native macOS performance, simplicity, 
 * **No drive-by or automated AI PRs:** Pull requests generated blindly by bots or LLMs without thorough local testing on macOS will be closed immediately.
 * **No cosmetic-only PRs:** Please do not submit PRs that only fix minor typos in comments, reformat code, or tweak badge spacing.
 * **Open an Issue first:** Before writing code for a new feature or architectural change, open an Issue to confirm it aligns with Jyst's scope and UX philosophy.
-* **Disclose AI assistance:** If you used an AI coding agent to write your patch, briefly mention it in the PR description and confirm you have manually tested the audio/UI flow on Apple Silicon.
+* **Test by hand:** Confirm in the PR description that you have manually tested the audio/UI flow on Apple Silicon.
+* **Disclose AI assistance (outside contributors):** If you used an AI coding agent to write your patch, briefly mention it in the PR description. This does not apply to the maintainer's own PRs.
 
 ---
 

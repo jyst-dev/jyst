@@ -132,9 +132,10 @@ Before adopting any Swift package dependency or downloaded model, verify its lic
 
 ## Contributing Policy (affects how you draft PRs)
 
-`CONTRIBUTING.md` has two agent-relevant rules:
+`CONTRIBUTING.md` has three agent-relevant rules:
 
-- **Disclose AI assistance** in any PR description you draft, and confirm the audio/UI flow was manually tested on Apple Silicon. Do not claim hardware testing you did not perform.
+- **Manual testing:** confirm in the PR description that the audio/UI flow was manually tested on Apple Silicon. Do not claim hardware testing you did not perform.
+- **AI disclosure is for outside contributors only.** Add it when drafting a PR for one of them. Leave it out of the maintainer's own PRs and commits.
 - **Open an Issue before writing code** for new features or architectural changes — the repo rejects drive-by PRs.
 
 Contributions are accepted under a CLA that grants `jyst-dev` relicensing rights (MIT → GPLv3 or commercial). Flag this to the user if they ask you to add a contribution from an external author. Vendored MIT code from the reference repos is *not* bound by our CLA — upstream contributors never signed it; their code stays MIT.
