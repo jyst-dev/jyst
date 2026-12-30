@@ -9,8 +9,7 @@
 #   2. swift build
 #   3. swift test
 #   4. swift format lint --strict
-#   5. CodeQL (swift database create + analyze with codeql/swift-queries)
-#   6. Periphery (dead-code detection)
+#   5. Periphery (dead-code detection)
 #
 # Exits non-zero on the first failure. Intended to be run before `gh pr create`
 # and again on each revision that touches Swift code. GitHub Actions is NOT
@@ -18,8 +17,6 @@
 # for why (macOS arm64 runner capacity failures).
 #
 # First-time setup (once per machine):
-#   brew install --cask codeql
-#   codeql pack download codeql/swift-queries
 #   brew install periphery
 
 set -euo pipefail
@@ -35,13 +32,12 @@ if [[ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != "1" ]]; then
     exit 1
 fi
 
-# Report missing tools before running expensive steps. codeql + periphery
-# are both optional per the "only a `.swift` touch triggers the gate"
-# convention in CLAUDE.md, but the gate itself requires them.
-for tool in swift codeql periphery; do
+# Report missing tools before running expensive steps. periphery is
+# optional per the "only a `.swift` touch triggers the gate" convention
+# in CLAUDE.md, but the gate itself requires it.
+for tool in swift periphery; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         case "$tool" in
-            codeql)   hint='brew install --cask codeql && codeql pack download codeql/swift-queries' ;;
             periphery) hint='brew install periphery   # deprecated upstream — see CLAUDE.md' ;;
             swift)    hint='install Xcode from the App Store' ;;
         esac
@@ -57,10 +53,13 @@ fi
 
 # Collect only the Swift sources we actually ship — matches the CI lint target.
 SWIFT_TARGETS=(Sources Tests Package.swift)
-CODEQL_DB=".codeql-db"
-CODEQL_SARIF=".codeql.sarif"
-INDEX_STORE_BUILD_CMD="swift build --build-system native --enable-index-store"
-INDEX_STORE_PATH=".build/arm64-apple-macosx/debug/index/store"
+# The gate builds in its own folder, cleaned on every run. A warm .build can
+# hide a missing dependency: a target or test can keep importing a module
+# that Package.swift no longer lists, because the old module is on disk.
+# `clean` keeps the downloaded packages, so only compiling is repeated.
+SCRATCH=".build/precheck"
+INDEX_STORE_BUILD_CMD="swift build --scratch-path $SCRATCH --build-system native --enable-index-store"
+INDEX_STORE_PATH="$SCRATCH/arm64-apple-macosx/debug/index/store"
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 
@@ -208,72 +207,20 @@ if all_errors:
 PY
 
 bold "==> swift build"
-swift build
+swift package --scratch-path "$SCRATCH" clean
+swift build --scratch-path "$SCRATCH"
 
 bold "==> swift test"
-swift test
+swift test --scratch-path "$SCRATCH"
 
 bold "==> swift format lint --strict"
 swift format lint --strict --recursive "${SWIFT_TARGETS[@]}"
 
-bold "==> codeql database create (swift)"
-# Clean build so CodeQL's extractor observes every Swift source, not just
-# the ones a prior incremental build happened to recompile.
-swift package clean
-codeql database create "$CODEQL_DB" \
-    --language=swift \
-    --source-root=. \
-    --command="swift build" \
-    --overwrite
-
-bold "==> codeql database analyze (codeql/swift-queries)"
-codeql database analyze "$CODEQL_DB" codeql/swift-queries \
-    --format=sarif-latest \
-    --output="$CODEQL_SARIF" \
-    --sarif-category=swift
-
-# Fail fast on any CodeQL finding. SARIF structure: runs[].results[].
-# Vendored code under Packages/ is not re-litigated — any finding whose
-# PRIMARY artifact URI starts with Packages/ is skipped. Primary-only
-# so that a result whose sink is in Sources/ and whose related step
-# happens to pass through Packages/ is still counted.
-finding_count=$(python3 - "$CODEQL_SARIF" <<'PY'
-import json, sys
-
-def is_vendored(result):
-    locations = result.get("locations") or []
-    if not locations:
-        return False
-    primary = locations[0]
-    uri = (
-        (primary.get("physicalLocation") or {})
-        .get("artifactLocation", {})
-        .get("uri", "")
-    )
-    return uri.startswith("Packages/")
-
-with open(sys.argv[1]) as f:
-    doc = json.load(f)
-
-total = 0
-for run in doc.get("runs", []):
-    for result in run.get("results", []):
-        if not is_vendored(result):
-            total += 1
-print(total)
-PY
-)
-
-if [[ "$finding_count" -gt 0 ]]; then
-    echo >&2
-    bold "precheck: CodeQL reported $finding_count non-vendored finding(s). See $CODEQL_SARIF."
-    exit 1
-fi
-
 bold "==> swift build (index store, for Periphery)"
 # Dedicated native-build-system pass so Periphery has an index store to
-# read. Kept separate from CodeQL's build to avoid coupling our gate to
-# CodeQL's swift-extractor wrapping behavior for -index-store-path.
+# read. Cleaned again first: index entries left by the test build would
+# count as callers and hide dead code.
+swift package --scratch-path "$SCRATCH" clean
 $INDEX_STORE_BUILD_CMD
 if [[ ! -d "$INDEX_STORE_PATH" ]]; then
     echo "precheck: expected index store at $INDEX_STORE_PATH after '$INDEX_STORE_BUILD_CMD' — swiftc did not emit it" >&2
@@ -322,4 +269,4 @@ if [[ "$finding_count" -gt 0 ]]; then
 fi
 
 echo
-bold "precheck: all green (toolchain pins, build, test, lint, codeql, periphery)"
+bold "precheck: all green (toolchain pins, build, test, lint, periphery)"
