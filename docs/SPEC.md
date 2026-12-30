@@ -458,7 +458,7 @@ Verbatim copies, each with attribution header and `THIRD-PARTY-NOTICES.md` entry
 
 Jyst is a transcription product; silent model-quality regressions are the failure mode most likely to ship. The automated test strategy runs in three tiers:
 
-- **Default tier** — pure Swift unit tests and the local `scripts/precheck.sh` (build, swift-format, CodeQL, Periphery). Runs on every revision, fast, no model required.
+- **Default tier** — pure Swift unit tests and the local `scripts/precheck.sh` (toolchain pins, build, tests, swift-format, Periphery). Runs on every revision, fast, no model required.
 - **Scenario tier** — in-process integration tests that swap the audio recorders and CoreAudio routing for canned-PCM fakes, replacing the manual Phase 2d smoke matrix. Runs as part of the default tier (committed fixtures ~1 MB total; under 100 ms).
 - **Opt-in tier** — the ASR-quality harness. Runs the full file → ASR → Markdown pipeline on a corpus of `<name>.wav` + `<name>.ref.txt` pairs and asserts Word Error Rate ≤ baseline. Needs the ~630 MB Parakeet model and a corpus; not in `precheck.sh`.
 

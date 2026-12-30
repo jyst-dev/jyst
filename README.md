@@ -95,7 +95,7 @@ Default tests (fast, pure Swift) run via:
 
 ```bash
 swift test
-./scripts/precheck.sh      # build + test + lint + CodeQL + Periphery; local merge gate
+./scripts/precheck.sh      # toolchain pins + build + test + lint + Periphery; local merge gate
 ```
 
 ASR transcription quality has its own opt-in harness (SPEC §16). It needs the ~630 MB Parakeet model and a local corpus, so it is not part of `precheck`:

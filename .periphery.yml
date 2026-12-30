@@ -14,8 +14,8 @@
 retain_public: true
 
 # Skip Periphery's own build pass; the index store is produced earlier
-# in scripts/precheck.sh as a side effect of `codeql database create
-# --command="swift build --build-system native --enable-index-store"`.
+# in scripts/precheck.sh by its own build pass,
+# `swift build --build-system native --enable-index-store`.
 # Running `periphery scan` directly (outside precheck) will fail unless
 # that same build is run first by hand.
 skip_build: true
