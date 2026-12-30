@@ -15,13 +15,13 @@ retain_public: true
 
 # Skip Periphery's own build pass; the index store is produced earlier
 # in scripts/precheck.sh by its own clean build pass, `swift build
-# --scratch-path .build/periphery --build-system native
+# --scratch-path .build/precheck --build-system native
 # --enable-index-store`.
 # Running `periphery scan` directly (outside precheck) will fail unless
 # that same build is run first by hand.
 skip_build: true
 index_store_path:
-    - .build/periphery/arm64-apple-macosx/debug/index/store
+    - .build/precheck/arm64-apple-macosx/debug/index/store
 
 # Vendored subpackages are external code; we do not re-litigate their
 # internal dead-code decisions. SPEC §14.2 pins the exact upstream
