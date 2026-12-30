@@ -29,7 +29,13 @@ struct MenuBarContent: View {
             }
         }
         .padding(.vertical, 6)
-        .frame(width: 280, alignment: .leading)
+        // Shrink the popover to its widest row (plus the 12pt row
+        // padding) instead of a fixed 280 pt. `fixedSize` collapses
+        // Spacer in each `MenuRow` so the HStack reports its intrinsic
+        // Text + trailing width; `minWidth` stops the compact tree
+        // ("Nothing recorded") from looking cramped.
+        .frame(minWidth: 200, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
         // SPEC §10.5 / Issue #39: hover anywhere in the popover
         // pauses the countdown. Attached to the outer container so
         // moving over the state header or the Start recording row
@@ -152,16 +158,13 @@ struct MenuBarContent: View {
         }
     }
 
-    /// Opens the Settings window SwiftUI's `Settings { }` scene hosts.
-    /// There is no public SwiftUI `openSettings` on macOS 14 that
-    /// works from an arbitrary view, so we dispatch the AppKit
-    /// selector the Settings scene wires up automatically. Activates
-    /// the app so the window takes focus, then dismisses the popover
-    /// via the coordinator callback (the popover's `.applicationDefined`
-    /// behaviour does not close on another window activation).
+    /// Asks `AppDelegate` to open the Settings window (owned there as
+    /// a plain `NSWindow` — see `RecordingCoordinator.onShouldPresentSettingsWindow`
+    /// for why we route around SwiftUI's `Settings { }` scene), then
+    /// dismisses the popover. The popover uses `.applicationDefined`
+    /// behaviour, so activating another window does not close it.
     private func openSettingsWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        coordinator.onShouldPresentSettingsWindow?()
         coordinator.onShouldDismissPopover?()
     }
 

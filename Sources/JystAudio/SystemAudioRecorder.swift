@@ -185,9 +185,17 @@ public final class SystemAudioRecorder: LaneBRecording, @unchecked Sendable {
     }
 
     /// Direct-PID init: tap exactly `targetPID` without consulting
-    /// any bundle. Used by the opt-in Lane B round-trip test to tap
-    /// `/usr/bin/afplay` (no `.app` bundle to enumerate); not used
-    /// in production.
+    /// any bundle. Two production callers:
+    ///
+    ///   - The opt-in Lane B round-trip test taps `/usr/bin/afplay`
+    ///     (no `.app` bundle to enumerate).
+    ///   - The Settings "Check now" button taps `getpid()` as a
+    ///     cheap probe of the current SAR TCC grant — the HAL rejects
+    ///     the create with `kAudioHardwareNoAccessError` on a denied
+    ///     grant, which is what the probe keys on. A self-tap over a
+    ///     process emitting no audio never surfaces `noProcessesToTap`
+    ///     (the PID is live) and the silent-track watchdog fires only
+    ///     after the recorder has already been destroyed by the probe.
     public init(targetPID: pid_t, outputURL: URL) {
         self.targetPID = targetPID
         self.outputURL = outputURL
