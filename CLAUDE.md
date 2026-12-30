@@ -14,7 +14,7 @@ Before proposing or writing implementation work, read:
 
 When `docs/SPEC.md` and `AGENTS.md` conflict, `docs/SPEC.md` wins. If either conflicts with a user instruction in the current session, surface the conflict — do not silently diverge from the spec.
 
-Features marked **Deferred to v0.2.0** in `docs/SPEC.md` are intentionally out of v0.1.0 scope. The product vision retains them; they do not come back to v0.1.0 without explicit user approval.
+`docs/SPEC.md` §2.1 assigns every feature to a version. Features assigned to v0.2.0 or v0.3.0 are intentionally out of v0.1.0 scope. The product vision retains them; they do not move to an earlier version without explicit user approval. Do not build anything listed as *Not planned*.
 
 ## Toolchain Commands
 
@@ -76,7 +76,7 @@ Packages/
   AudioTap/   Vendored from pasrom/meeting-transcriber (MIT) — path-local SwiftPM subpackage
 ```
 
-CLI (`jyst`) and MCP server (`JystMCP`) return with v0.2.0.
+CLI (`jyst`) and MCP server (`JystMCP`) return with v0.3.0.
 
 Keep `JystAudio` free of UI and summarization concerns. It's the module most likely to need isolated hardware-level testing.
 

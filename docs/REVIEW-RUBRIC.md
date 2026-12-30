@@ -14,7 +14,7 @@ Every review returns exactly one verdict:
 
 Each blocker cites the specific file + line (or diff hunk) and the exact rule number.
 
-1. **Spec deviation.** Introduces a feature marked *Deferred to v0.2.0* in `docs/SPEC.md`, or contradicts a locked decision in `docs/SPEC.md` §2. Also catches: adding the Keychain layer back, re-enabling WhisperKit, adding browser call detection, adding MCP server code, bundling Sparkle, adding summarization hooks.
+1. **Spec deviation.** Introduces a feature that `docs/SPEC.md` §2.1 assigns to a later version or lists as *Not planned*, or contradicts a locked decision in `docs/SPEC.md` §2. Also catches: adding the Keychain layer back, re-enabling WhisperKit, adding browser call detection, adding MCP server code, bundling Sparkle, adding summarization hooks.
 2. **Concurrency hazard.** `@unchecked Sendable` without a comment justifying the exemption, actor isolation violation, visible data race pattern, `nonisolated(unsafe)` without a prose justification, or disabling strict concurrency on any target.
 3. **Dead code.** Unused functions, types, properties, imports, or variables introduced by the diff. (Periphery will catch some of this in CI; the reviewer catches the rest.)
 4. **Missing tests.** New non-trivial logic without at least one test. *Non-trivial* means: any branching, any error path, any state transition, any transformation that could silently return wrong output. Pure boilerplate (DTOs, enum cases, protocol conformances with no logic) exempt.
