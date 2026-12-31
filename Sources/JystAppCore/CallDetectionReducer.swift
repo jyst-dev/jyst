@@ -108,6 +108,14 @@ public enum CallDetectionReducer {
             newState.activeCallInstance = instance
 
             guard !state.dismissedCallIDs.contains(instance.callID) else {
+                // The prompted call ended while an earlier, dismissed
+                // call is still going. The prompt is about a call that
+                // is gone, so it closes like any other ended call.
+                if case .callDetected = facet {
+                    return Transition(
+                        facetChange: .toIdle, newState: newState, shouldOpenPopover: false,
+                        shouldClosePopover: true)
+                }
                 return Transition(
                     facetChange: .none, newState: newState, shouldOpenPopover: false)
             }

@@ -100,6 +100,27 @@ struct CallDetectionReducerTests {
         #expect(out.newState.dismissedCallIDs.isEmpty)
     }
 
+    @Test(".callDetected + a different, dismissed call → idle, closes popover")
+    func promptedCallEndsWhileDismissedCallContinues() {
+        // Not now on Teams, then Zoom prompts and ends. The monitor
+        // falls back to the Teams call, which must not keep the Zoom
+        // prompt on screen or be offered again.
+        let teams = Self.teams(callID: "teams-1")
+        let out = Reducer.apply(
+            activity: .active(teams),
+            facet: .callDetected(bundleIdentifier: "us.zoom.xos"),
+            state: Reducer.State(
+                activeCallInstance: Self.zoom(),
+                dismissedCallIDs: ["teams-1"]
+            )
+        )
+        #expect(out.facetChange == .toIdle)
+        #expect(out.shouldClosePopover)
+        #expect(!out.shouldOpenPopover)
+        #expect(out.newState.activeCallInstance == teams)
+        #expect(out.newState.dismissedCallIDs == ["teams-1"])
+    }
+
     @Test(".busy + .none → no facet change (coordinator keeps flow state)")
     func noneWhileBusyKeepsFacet() {
         let out = Reducer.apply(

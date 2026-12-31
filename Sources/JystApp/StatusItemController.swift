@@ -41,8 +41,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     /// Local keyDown monitor used while the popover is shown. Fires
     /// on Esc (keyCode 53) and closes the popover. Needed because
     /// `.applicationDefined` disables AppKit's built-in Esc-to-close
-    /// that `.transient` would have given us. SPEC §10.5 lists Esc
-    /// as one of the three ways to close the popover.
+    /// that `.transient` would have given us. A local monitor only
+    /// sees keys sent to Jyst, and an auto-opened prompt does not take
+    /// keyboard focus from the call app, so there Esc works only after
+    /// the user clicks into the popover (SPEC §10.5).
     private var escapeKeyMonitor: Any?
 
     init(coordinator: RecordingCoordinator) {
@@ -83,6 +85,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         if let window = popover.contentViewController?.view.window {
             window.level = .statusBar
+            // The Call detected prompt stays open while the user moves
+            // around (SPEC §10.5), so it has to follow them to another
+            // Space or a fullscreen call. Left behind, its countdown
+            // would dismiss the call unseen.
+            window.collectionBehavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary])
         } else {
             statusItemLogger.error("showPopover: no popover window after show")
         }
@@ -91,11 +98,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     /// Closes the popover programmatically. No-op if not shown. Used
-    /// on Start recording, when the Call detected prompt goes away (Not
-    /// now, countdown expiry, call ended), and by the "Settings…" row: the Settings
-    /// window takes focus but the popover's `.applicationDefined`
-    /// behaviour doesn't dismiss it on another window activation, so
-    /// we close it explicitly.
+    /// on Start recording, when the Call detected prompt goes away
+    /// (Not now, countdown expiry, call ended), and by the "Settings…"
+    /// row: the Settings window takes focus but the popover's
+    /// `.applicationDefined` behaviour doesn't dismiss it on another
+    /// window activation, so we close it explicitly.
     func closePopover() {
         guard popover.isShown else { return }
         popover.performClose(nil)
