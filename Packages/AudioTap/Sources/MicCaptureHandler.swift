@@ -1,4 +1,5 @@
-// Vendored from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Adapted from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Jyst-local modification: `recordedAt` (see THIRD-PARTY-NOTICES.md).
 @preconcurrency import AVFoundation
 import CoreAudio
 import Foundation
@@ -567,8 +568,8 @@ extension MicCaptureHandler {
 
     /// Hand the freshly-written PCM buffer (mono Float32 at file rate, typically
     /// 16 kHz post-resample) to the optional live sink. Short-circuits when no
-    /// sink is installed.
-    func forwardToLiveSink(buffer: AVAudioPCMBuffer) {
+    /// sink is installed. `when` is when the buffer's first frame was recorded.
+    func forwardToLiveSink(buffer: AVAudioPCMBuffer, recordedAt when: AVAudioTime) {
         guard let sink = liveSink else { return }
         let frames = Int(buffer.frameLength)
         guard frames > 0, let channelData = buffer.floatChannelData else { return }
@@ -579,6 +580,7 @@ extension MicCaptureHandler {
             channelCount: Int(buffer.format.channelCount),
             sampleRate: Int(buffer.format.sampleRate),
             hostTime: mach_absolute_time(),
+            recordedAt: when.isHostTimeValid ? when.hostTime : nil,
         ))
     }
 }

@@ -1,4 +1,5 @@
-// Vendored from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Adapted from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Jyst-local modification: `recordedAt` (see THIRD-PARTY-NOTICES.md).
 @preconcurrency import AVFoundation
 import Foundation
 
@@ -79,7 +80,7 @@ extension MicCaptureHandler {
         } else {
             noteWritten(frames: frames)
         }
-        forwardToLiveSink(buffer: buffer)
+        forwardToLiveSink(buffer: buffer, recordedAt: when)
     }
 
     static func zeroSamples(_ frames: Range<Int>, of buffer: AVAudioPCMBuffer) {

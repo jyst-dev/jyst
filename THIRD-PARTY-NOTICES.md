@@ -32,11 +32,19 @@ Code copied into this repository under the reference-repo copy policy (`docs/SPE
 - **Upstream path:** `tools/audiotap/`
 - **Commit vendored:** `f615fa3dc15072160af5b3e510afa9eb1a653430` (HEAD at time of vendoring)
 - **License:** MIT (© 2025 pasrom). Full license text at `Packages/AudioTap/LICENSE`.
-- **Modifications:** One file (`Packages/AudioTap/Package.swift`) is adapted rather than vendored verbatim:
+- **Modifications:** Four files are adapted rather than vendored verbatim, and one is ours.
+
+  `Packages/AudioTap/Package.swift`:
   - Platforms floor raised from `.macOS(.v14)` to `.macOS("14.2")` so SPEC §2 holds even for a direct `swift build` inside the subpackage (`CATapDescription` / `AudioHardwareCreateProcessTap` need 14.2).
   - `swiftLanguageModes: [.v6]` stated explicitly, matching the root package.
   - `warn-long-function-bodies` / `warn-long-expression-type-checking` raised from 300 ms to 1000 ms so an unrelated slow type-check on a busy developer machine does not fail `scripts/precheck.sh`. Upstream's own app manifest already uses 1000 ms; only their internal CI build uses 300 ms.
-  - Other 222 vendored files are verbatim copies. Any future per-file edit must flip that file's header from `// Vendored from …` to `// Adapted from …` and the edit must be listed here.
+
+  `Sources/LiveAudioBuffer.swift`, `Sources/MicCaptureHandler.swift`, and `Sources/MicCaptureHandler+Mute.swift`:
+  - The microphone's live sink also receives `recordedAt`, the time the audio was recorded. `hostTime` is only the time it was delivered, which cannot tell a gap in the audio from a late delivery. `MicRecorder` needs the difference to keep Lane A in step (#70).
+
+  `Tests/MicRecordedAtTests.swift` is not from upstream: it is Jyst's test for `recordedAt`.
+
+  The other 219 vendored files are verbatim copies. Any future per-file edit must flip that file's header from `// Vendored from …` to `// Adapted from …` and the edit must be listed here.
 - **Used in:** `JystAudio` consumes the `AudioTapLib` product for Core Audio Taps plumbing (CATapDescription, process-tap wiring, mic IO proc, RT-safe ring buffer, silent-track watchdog) that powers Lane B (system/app audio).
 
 ---
