@@ -6,6 +6,10 @@
 # is ignored.
 .claude/settings.local.json
 
+# Worktrees, one per change (CLAUDE.md "Worktrees"). Each is a full
+# checkout with its own branch, so it must not show up as untracked.
+.claude/worktrees/
+
 # SwiftPM build output
 .build/
 
