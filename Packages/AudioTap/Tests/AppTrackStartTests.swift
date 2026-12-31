@@ -3,7 +3,7 @@
 import Darwin
 import XCTest
 
-/// Where the app track begins. The buffers go through the capture's own write
+/// Where the app track begins, and what long silences do to it. The buffers go through the capture's own write
 /// path into a real file, with made-up times.
 @available(macOS 14.2, *)
 final class AppTrackStartTests: XCTestCase {
@@ -82,6 +82,28 @@ final class AppTrackStartTests: XCTestCase {
     func testAnHourOfWaitingIsKept() {
         deliver(makeCapture(), atSecond: 3600.5)
         XCTAssertEqual(Double(silentFrames()), 3600.5 * Double(Self.second), accuracy: 100)
+    }
+
+    /// The tap stops while the app plays nothing, as between two calls.
+    func testALongSilenceMidRecordingIsKept() {
+        let capture = makeCapture()
+        deliver(capture, atSecond: 0)
+        deliver(capture, atSecond: 1200)
+        deliver(capture, atSecond: 1201)
+        XCTAssertEqual(Double(framesInFile), 1202 * Double(Self.second), accuracy: 200)
+    }
+
+    /// The first sound must not wait for the silence before it.
+    func testALongWaitIsNotWrittenOut() {
+        let capture = makeCapture()
+        var bytesWritten = 0
+        capture.trackWriter.writeBytes = { fd, data, count in
+            bytesWritten += count
+            return Darwin.write(fd, data, count)
+        }
+        deliver(capture, atSecond: 3600)
+        XCTAssertLessThanOrEqual(bytesWritten, Self.second * MemoryLayout<Float>.size)
+        XCTAssertEqual(Double(framesInFile), 3601 * Double(Self.second), accuracy: 200)
     }
 
     func testABadTimestampAddsNoMoreThanTheTimeThatPassed() {

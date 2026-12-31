@@ -1,5 +1,5 @@
 // Adapted from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
-// Jyst-local modification: `beginTrack`, and gap silence written in pieces
+// Jyst-local modification: `beginTrack`, and gaps of any length
 // (see THIRD-PARTY-NOTICES.md).
 @preconcurrency import AVFoundation
 import CoreAudio
@@ -102,21 +102,25 @@ public extension AppAudioCapture {
     /// app track stays aligned to wall-clock (issue #379 follow-up). Mirrors
     /// `MicCaptureHandler.fillTimelineGap`; the `TimelineAnchor` self-anchors on
     /// the first buffer, unless `beginTrack` did it before, and is never reset,
-    /// so only a real gap produces silence. Written in pieces: the wait for the
-    /// first buffer can be hours, which would not fit in memory at once.
+    /// so only a real gap produces silence.
+    ///
+    /// The tap delivers nothing while the app plays nothing, so a gap can be
+    /// hours long. A long one is skipped over rather than written: the file
+    /// system fills it with zeros, and this buffer and the ones waiting behind
+    /// it are not held up.
     private func fillTimelineGap(fd: Int32?, hostTicks: UInt64, arrivedAt: UInt64, outputFrames: Int) {
         guard let fd else { return }
+        // The anchor takes a gap over 600 s for a corrupt timestamp. One that is
+        // not from the future is believed: it cannot add more than has passed.
+        if hostTicks <= arrivedAt { timelineAnchor.bridgeNextGap() }
         let silence = timelineAnchor.silenceFramesBefore(
             hostSeconds: machTicksToSeconds(hostTicks), frameCount: outputFrames,
             arrivedAt: machTicksToSeconds(arrivedAt),
         )
         guard silence > 0 else { return }
-        let piece = [Float](repeating: 0, count: min(silence, Int(speechSampleRate)))
-        var owed = silence
-        while owed > 0 {
-            writeFloats(owed < piece.count ? Array(piece.prefix(owed)) : piece, to: fd, isGapFill: true)
-            owed -= piece.count
-        }
+        if silence > Int(speechSampleRate),
+           lseek(fd, off_t(silence * MemoryLayout<Float>.size), SEEK_CUR) >= 0 { return }
+        writeFloats([Float](repeating: 0, count: silence), to: fd, isGapFill: true)
     }
 
     /// Hand bytes in the format of the written file to the track writer.

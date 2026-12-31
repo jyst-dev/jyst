@@ -44,7 +44,7 @@ Code copied into this repository under the reference-repo copy policy (`docs/SPE
 
   `Sources/AppAudioCapture+Resampling.swift`:
   - `beginTrack` starts the app track when the recording starts instead of at the app's first sound. Upstream reports the difference as `micDelay` through `AudioCaptureSession`, which Jyst does not use (#66).
-  - Silence for a gap is written in pieces, because the wait for the first sound can be hours long, and never covers more time than has passed.
+  - A gap can be any length, because the tap delivers nothing while the app is silent. Upstream ignores gaps over 600 s. Gaps over 1 s are skipped over in the file instead of written, so a long one does not hold up the audio after it.
 
   `Tests/MicRecordedAtTests.swift` and `Tests/AppTrackStartTests.swift` are not from upstream: they are Jyst's tests for these changes.
 
