@@ -32,6 +32,11 @@ public protocol LaneBRecording: AnyObject, Sendable {
     /// samples at 16 kHz. Must be non-blocking. Set before `start()`.
     var liveSink: LiveAudioSink? { get set }
 
+    /// Host time the recording began at, so this lane begins there too and
+    /// stays in step with Lane A (SPEC §6.1). Without it the lane begins at the
+    /// call app's first sound. Set before `start()`.
+    var recordingStart: UInt64? { get set }
+
     /// Throws `SystemAudioRecorder.Error.systemAudioRecordingDenied` on
     /// a denied TCC grant. Tests reproduce the SAR-denied path by
     /// throwing the same case from the fake's `start()`.

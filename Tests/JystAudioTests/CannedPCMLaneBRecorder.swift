@@ -16,6 +16,7 @@ final class CannedPCMLaneBRecorder: LaneBRecording, @unchecked Sendable {
     var onGiveUp: (@Sendable () -> Void)?
     var onSilentTrackWatchdogGaveUp: (@Sendable () -> Void)?
     var liveSink: LiveAudioSink?
+    var recordingStart: UInt64?
 
     private(set) var pumpFinished: CannedRecorderCompletionSignal
 

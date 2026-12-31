@@ -1,4 +1,5 @@
 import CaptureRigCore
+import CoreAudio
 import Foundation
 import JystAudio
 
@@ -67,6 +68,7 @@ struct ScenarioRunner {
         // Same order as `RecordingCoordinator.runStartFlow`.
         let recordingStart = HostClock.now()
         try microphone.start()
+        system.recordingStart = AudioGetCurrentHostTime()
         do {
             try system.start()
         } catch {

@@ -1,4 +1,6 @@
-// Vendored from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Adapted from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Jyst-local modification: `beginTrack`, and gap silence written in pieces
+// (see THIRD-PARTY-NOTICES.md).
 @preconcurrency import AVFoundation
 import CoreAudio
 import Foundation
@@ -21,6 +23,14 @@ public extension AppAudioCapture {
 
     var outputChannels: Int {
         resampler != nil ? 1 : actualChannels
+    }
+
+    /// Begin the track at `hostTicks` instead of at the first buffer, and write
+    /// the wait before that buffer as silence. The tap delivers nothing until
+    /// the app plays something, which can be any time after the start. Call
+    /// before `start()`.
+    func beginTrack(atHostTicks hostTicks: UInt64) {
+        _ = timelineAnchor.anchorBeforeFirstBuffer(atHostSeconds: machTicksToSeconds(hostTicks))
     }
 
     /// The buffer's hardware presentation time in mach ticks, for wall-clock
@@ -71,6 +81,7 @@ public extension AppAudioCapture {
     /// samples to the live sink. Caller guarantees `resampler != nil`.
     internal func resampleForwardAndWrite(
         fd: Int32?, interleaved: [Float], inputRate: Int, inputChannels: Int, hostTicks: UInt64,
+        arrivedAt: UInt64 = mach_absolute_time(),
     ) {
         guard let resampler else { return }
         let rateBefore = resampler.inputRate
@@ -82,7 +93,7 @@ public extension AppAudioCapture {
             eventLog.record(.app, .resamplerRebuilt(rateBefore: Double(rateBefore), rateAfter: Double(resampler.inputRate)))
         }
         guard !mono16k.isEmpty else { return }
-        fillTimelineGap(fd: fd, hostTicks: hostTicks, outputFrames: mono16k.count)
+        fillTimelineGap(fd: fd, hostTicks: hostTicks, arrivedAt: arrivedAt, outputFrames: mono16k.count)
         if let fd { writeFloats(mono16k, to: fd) }
         forwardToLiveSink(monoSamples: mono16k)
     }
@@ -90,14 +101,22 @@ public extension AppAudioCapture {
     /// Write silence for a device-restart gap before this buffer's audio, so the
     /// app track stays aligned to wall-clock (issue #379 follow-up). Mirrors
     /// `MicCaptureHandler.fillTimelineGap`; the `TimelineAnchor` self-anchors on
-    /// the first buffer and is never reset, so only a real gap produces silence.
-    private func fillTimelineGap(fd: Int32?, hostTicks: UInt64, outputFrames: Int) {
+    /// the first buffer, unless `beginTrack` did it before, and is never reset,
+    /// so only a real gap produces silence. Written in pieces: the wait for the
+    /// first buffer can be hours, which would not fit in memory at once.
+    private func fillTimelineGap(fd: Int32?, hostTicks: UInt64, arrivedAt: UInt64, outputFrames: Int) {
         guard let fd else { return }
         let silence = timelineAnchor.silenceFramesBefore(
             hostSeconds: machTicksToSeconds(hostTicks), frameCount: outputFrames,
+            arrivedAt: machTicksToSeconds(arrivedAt),
         )
         guard silence > 0 else { return }
-        writeFloats([Float](repeating: 0, count: silence), to: fd, isGapFill: true)
+        let piece = [Float](repeating: 0, count: min(silence, Int(speechSampleRate)))
+        var owed = silence
+        while owed > 0 {
+            writeFloats(owed < piece.count ? Array(piece.prefix(owed)) : piece, to: fd, isGapFill: true)
+            owed -= piece.count
+        }
     }
 
     /// Hand bytes in the format of the written file to the track writer.

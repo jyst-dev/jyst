@@ -120,6 +120,7 @@ public final class SystemAudioRecorder: LaneBRecording, @unchecked Sendable {
     private var _onGiveUp: (@Sendable () -> Void)?
     private var _onSilentTrackWatchdogGaveUp: (@Sendable () -> Void)?
     private var _liveSink: LiveAudioSink?
+    private var _recordingStart: UInt64?
 
     /// Fired on the main queue when the vendored restart budget was
     /// exhausted — same semantics as `AppAudioCapture.onGiveUp`.
@@ -160,6 +161,12 @@ public final class SystemAudioRecorder: LaneBRecording, @unchecked Sendable {
                 _liveSink = newValue
             }
         }
+    }
+
+    /// See `LaneBRecording.recordingStart`. Thread-safe via `lock`.
+    public var recordingStart: UInt64? {
+        get { lock.withLock { _recordingStart } }
+        set { lock.withLock { _recordingStart = newValue } }
     }
 
     /// Production init: tap the full process tree of a call client
@@ -249,6 +256,7 @@ public final class SystemAudioRecorder: LaneBRecording, @unchecked Sendable {
                 debugLogging: false,
                 liveSink: _liveSink
             )
+            if let _recordingStart { capture.beginTrack(atHostTicks: _recordingStart) }
             // Callbacks read the user-visible closures through the
             // lock so a concurrent setter cannot see a half-written
             // reference. `[weak self]` keeps a give-up from pinning
