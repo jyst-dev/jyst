@@ -32,7 +32,7 @@ Code copied into this repository under the reference-repo copy policy (`docs/SPE
 - **Upstream path:** `tools/audiotap/`
 - **Commit vendored:** `f615fa3dc15072160af5b3e510afa9eb1a653430` (HEAD at time of vendoring)
 - **License:** MIT (© 2025 pasrom). Full license text at `Packages/AudioTap/LICENSE`.
-- **Modifications:** Five files are adapted rather than vendored verbatim, and two are ours.
+- **Modifications:** Seven files are adapted rather than vendored verbatim, and four are ours.
 
   `Packages/AudioTap/Package.swift`:
   - Platforms floor raised from `.macOS(.v14)` to `.macOS("14.2")` so SPEC §2 holds even for a direct `swift build` inside the subpackage (`CATapDescription` / `AudioHardwareCreateProcessTap` need 14.2).
@@ -42,13 +42,16 @@ Code copied into this repository under the reference-repo copy policy (`docs/SPE
   `Sources/LiveAudioBuffer.swift`, `Sources/MicCaptureHandler.swift`, and `Sources/MicCaptureHandler+Mute.swift`:
   - The microphone's live sink also receives `recordedAt`, the time the audio was recorded. `hostTime` is only the time it was delivered, which cannot tell a gap in the audio from a late delivery. `MicRecorder` needs the difference to keep Lane A in step (#70).
 
+  `Sources/MicCaptureHandler.swift`, `Sources/MicCaptureHandler+Restart.swift`, and `Sources/MicCaptureHandler+FirstStart.swift`:
+  - While no configured microphone is in use, the app can name the one to record from (`automaticInputDeviceUID`). It is asked at every start and restart, and when the default input, the default output or the list of devices changes. Upstream always takes the system default input, which puts AirPods that connect mid-recording in call mode (#75).
+
   `Sources/AppAudioCapture+Resampling.swift`:
   - `beginTrack` starts the app track when the recording starts instead of at the app's first sound. Upstream reports the difference as `micDelay` through `AudioCaptureSession`, which Jyst does not use (#66).
   - A gap can be any length, because the tap delivers nothing while the app is silent. Upstream ignores gaps over 600 s. Gaps over 1 s are skipped over in the file instead of written, so a long one does not hold up the audio after it.
 
-  `Tests/MicRecordedAtTests.swift` and `Tests/AppTrackStartTests.swift` are not from upstream: they are Jyst's tests for these changes.
+  `Sources/MicCaptureHandler+AutomaticInput.swift`, `Tests/MicRecordedAtTests.swift`, `Tests/AppTrackStartTests.swift`, and `Tests/MicAutomaticInputTests.swift` are not from upstream: they are Jyst's code and tests for these changes.
 
-  The other 218 vendored files are verbatim copies. Any future per-file edit must flip that file's header from `// Vendored from …` to `// Adapted from …` and the edit must be listed here.
+  The other 216 vendored files are verbatim copies. Any future per-file edit must flip that file's header from `// Vendored from …` to `// Adapted from …` and the edit must be listed here.
 - **Used in:** `JystAudio` consumes the `AudioTapLib` product for Core Audio Taps plumbing (CATapDescription, process-tap wiring, mic IO proc, RT-safe ring buffer, silent-track watchdog) that powers Lane B (system/app audio).
 
 ---

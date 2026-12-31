@@ -1,4 +1,5 @@
-// Vendored from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Adapted from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Jyst-local modification: `automaticInput` (see THIRD-PARTY-NOTICES.md).
 import CoreAudio
 import Foundation
 import os.log
@@ -62,6 +63,7 @@ extension MicCaptureHandler {
             )
             engine.session.teardown()
             try ensureAttemptIsCurrent(generation)
+            if deviceUID == nil { automaticInput.passOver() }
             recordPinFailure(.refused, didNotOpen: true)
             engine.session = sessionFactory()
             return try startEngine(

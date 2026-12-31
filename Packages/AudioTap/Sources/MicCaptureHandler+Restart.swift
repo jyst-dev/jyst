@@ -1,4 +1,5 @@
-// Vendored from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Adapted from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
+// Jyst-local modification: `automaticInput` (see THIRD-PARTY-NOTICES.md).
 @preconcurrency import AVFoundation
 import CoreAudio
 import Foundation
@@ -239,6 +240,7 @@ extension MicCaptureHandler {
         // adoption it judges.
         noteRestartAdopted(handover)
         watchForConfiguredDevice()
+        checkAutomaticInput()
     }
 
     /// The attempt for `generation` never came back. Abandon the microphone
@@ -305,6 +307,10 @@ extension MicCaptureHandler {
     /// engine left to judge, and a change of the input is what they wait for.
     func handleDefaultInputDeviceChanged() {
         recordDefaultInputChange()
+        if isRecording, followsAutomaticInput {
+            noteAutomaticInputChange()
+            return
+        }
         if isRecording,
            MicConfigurationChangePolicy.decide(session.configurationChangeReading()) == .ignore {
             logger.info("Mic: default input device changed; the pinned engine is not on it, keeping it")
@@ -407,6 +413,7 @@ extension MicCaptureHandler {
     private func launchRetryOnDefault() {
         guard case let .launchAttempt(generation) = arbiter.withLock({ $0.handle(.retryDue) }) else { return }
         logger.warning("Mic: the selected device does not open, falling back to system default")
+        if currentRestartTarget() == nil { automaticInput.passOver() }
         recordPinFailure(.refused, didNotOpen: true)
         recordEvent(.restart(.retry))
         launchRestartAttempt(deviceUID: nil, generation: generation, outgoingReleased: true)

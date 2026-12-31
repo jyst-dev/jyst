@@ -16,7 +16,7 @@ private let micLogger = Logger(
 /// session is never held in RAM.
 ///
 /// SPEC §6.5 AirPods guard: optionally pins a specific input device by
-/// UID. The vendored handler drives the input via a plain IO proc, not
+/// UID, and otherwise asks `automaticInputDeviceUID` which one to use. The vendored handler drives the input via a plain IO proc, not
 /// `AVAudioEngine`, which is the only reliable way to keep an unwanted
 /// BT headset off the input — `AVAudioEngine`'s input graph ignores a
 /// post-init device switch (observed in Phase 2c smoke; see Issue #31).
@@ -58,14 +58,23 @@ public final class MicRecorder: LaneARecording, @unchecked Sendable {
     }
 
     /// CoreAudio device UID of the microphone this recorder is pinned to.
-    /// `nil` means "follow the system default input" — the vendored
-    /// handler also follows device-change notifications in that mode. Set
-    /// only via `init(outputURL:, preferredInputDeviceUID:)`.
+    /// `nil` means `automaticInputDeviceUID` decides.
     public let preferredInputDeviceUID: String?
 
-    public init(outputURL: URL, preferredInputDeviceUID: String? = nil) {
+    /// Names the microphone while no pinned one is in use; `nil` from it, or
+    /// without it, means the system default input. Asked at the start and
+    /// again whenever the devices change, off the main thread. Production
+    /// passes `LaneAInputChoice.automaticUID`.
+    private let automaticInputDeviceUID: (@Sendable () -> String?)?
+
+    public init(
+        outputURL: URL,
+        preferredInputDeviceUID: String? = nil,
+        automaticInputDeviceUID: (@Sendable () -> String?)? = nil
+    ) {
         self.outputURL = outputURL
         self.preferredInputDeviceUID = preferredInputDeviceUID
+        self.automaticInputDeviceUID = automaticInputDeviceUID
     }
 
     public func start() throws {
@@ -124,6 +133,7 @@ public final class MicRecorder: LaneARecording, @unchecked Sendable {
             outputURL: nil,
             liveSink: makeLiveSink()
         )
+        newHandler.automaticInputDeviceUID = automaticInputDeviceUID
 
         do {
             try newHandler.start(deviceUID: preferredInputDeviceUID)

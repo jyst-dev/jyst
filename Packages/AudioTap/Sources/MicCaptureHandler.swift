@@ -1,5 +1,5 @@
 // Adapted from pasrom/meeting-transcriber@f615fa3d (MIT, © 2025 pasrom).
-// Jyst-local modification: `recordedAt` (see THIRD-PARTY-NOTICES.md).
+// Jyst-local modifications: `recordedAt`, `automaticInput` (see THIRD-PARTY-NOTICES.md).
 @preconcurrency import AVFoundation
 import CoreAudio
 import Foundation
@@ -159,6 +159,8 @@ public class MicCaptureHandler: @unchecked Sendable {
 
     var selectedDeviceUID: String?
     let deviceReturn = MicDeviceReturn()
+    /// Which microphone to take while no configured one is in use; see `+AutomaticInput`.
+    let automaticInput = MicAutomaticInput()
     /// Wall-clock anchoring so a device-restart gap becomes silence in the WAV
     /// instead of an under-run (issue #379 follow-up — see `+Timeline`).
     /// `internal` for that cross-file extension; survives restarts (never reset).
@@ -279,6 +281,7 @@ public class MicCaptureHandler: @unchecked Sendable {
         installDeviceChangeListener()
         installConfigChangeObserver()
         watchForConfiguredDevice()
+        checkAutomaticInput()
     }
 
     /// Validate the live hardware format and derive a tap format that MATCHES
@@ -309,8 +312,11 @@ public class MicCaptureHandler: @unchecked Sendable {
     ) throws -> MicEngineStart {
         try ensureAttemptIsCurrent(generation)
         // The one call in here that can block forever (issue #588).
-        let hwFormat = try session.hardwareFormat(deviceUID: deviceUID)
-        recordPinOutcome(of: session, generation: generation)
+        let automaticUID = deviceUID == nil
+            ? automaticInput.pick(defaultUID: inputListenerRegistrar.readDefaultInputUID) : nil
+        let hwFormat = try session.hardwareFormat(deviceUID: deviceUID ?? automaticUID)
+        // The outcome is about the configured microphone, not the rule's.
+        if automaticUID == nil { recordPinOutcome(of: session, generation: generation) }
         logger.info("Mic hardware format: \(hwFormat.sampleRate) Hz, \(hwFormat.channelCount)ch")
 
         let tapFormat = try validatedTapFormat(for: hwFormat)
@@ -464,14 +470,20 @@ public class MicCaptureHandler: @unchecked Sendable {
         if removeDefault != nil {
             logger.info("Mic: listening for default input device changes")
         }
-        // Only a configured microphone is waited for.
-        let removeList = selectedDeviceUID == nil ? nil : inputListenerRegistrar.addDeviceList { [weak self] in
+        // Only a configured microphone, or one the app's rule may name, is waited for.
+        let hasRule = automaticInput.rule != nil
+        let removeList = selectedDeviceUID == nil && !hasRule ? nil : inputListenerRegistrar.addDeviceList { [weak self] in
             self?.lookForConfiguredDevice()
+            self?.noteAutomaticInputChange()
         }
-        guard removeDefault != nil || removeList != nil else { return }
+        let removeOutput = hasRule ? automaticInput.observeDefaultOutput { [weak self] in
+            self?.noteAutomaticInputChange()
+        } : nil
+        guard removeDefault != nil || removeList != nil || removeOutput != nil else { return }
         removeDeviceChangeListener = {
             removeDefault?()
             removeList?()
+            removeOutput?()
         }
     }
 
