@@ -170,7 +170,7 @@ struct RecordingCoordinatorScenarioTests {
         inputs: [AudioRouteDetection.Device]
     ) -> AudioRouting {
         // Pack the devices behind the same closures the coordinator
-        // calls — this is what `resolvePreferredInputDeviceUID`
+        // calls — this is what `LaneAInputChoice.automaticUID`
         // invokes. `describe` dispatches on ID. Build the lookup so
         // that same-ID input + output (the AirPods scenario) just
         // overwrite into a single entry rather than trap on a
@@ -198,7 +198,7 @@ struct RecordingCoordinatorScenarioTests {
     }
 
     /// Runs the same four `AudioRouting` reads + `MicDeviceSelection.select`
-    /// call that `RecordingCoordinator.resolvePreferredInputDeviceUID`
+    /// call that `LaneAInputChoice.automaticUID`
     /// does. Mirrors production behavior so the scenarios here
     /// really exercise the §6.5 picker path end-to-end.
     private static func runPickerThrough(_ routing: AudioRouting)

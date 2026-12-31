@@ -18,11 +18,6 @@ import Observation
 import SwiftUI
 import os.log
 
-private let laneALogger = Logger(
-    subsystem: "dev.jyst.Jyst",
-    category: "RecordingCoordinator.LaneA"
-)
-
 private let laneBLogger = Logger(
     subsystem: "dev.jyst.Jyst",
     category: "RecordingCoordinator.LaneB"
@@ -108,7 +103,7 @@ final class RecordingCoordinator {
 
     /// Factory for the Lane A recorder. Production = builds a
     /// `MicRecorder`; tests inject a canned-PCM fake.
-    private let laneAFactory: @Sendable (URL, String?) -> LaneARecording
+    private let laneAFactory: @Sendable (URL, LaneAInputChoice) -> LaneARecording
     /// Factory for the Lane B recorder. Production = builds a
     /// `SystemAudioRecorder`; tests inject a canned-PCM fake.
     private let laneBFactory: @Sendable (CallTargetDetector.Target, URL) -> LaneBRecording
@@ -234,8 +229,12 @@ final class RecordingCoordinator {
     let settings: SettingsStore
 
     init(
-        laneAFactory: @escaping @Sendable (URL, String?) -> LaneARecording = { outputURL, uid in
-            MicRecorder(outputURL: outputURL, preferredInputDeviceUID: uid)
+        laneAFactory: @escaping @Sendable (URL, LaneAInputChoice) -> LaneARecording = {
+            outputURL, input in
+            MicRecorder(
+                outputURL: outputURL,
+                preferredInputDeviceUID: input.chosenUID,
+                automaticInputDeviceUID: input.automaticUID(current:unusable:))
         },
         laneBFactory: @escaping @Sendable (CallTargetDetector.Target, URL) -> LaneBRecording = {
             target, outputURL in
@@ -811,15 +810,13 @@ final class RecordingCoordinator {
             let newSession = try store.createSession()
             createdSession = newSession
 
-            // SPEC §6.5 — pick the mic device before building the recorder.
-            // Nil UID = follow the system default (unchanged behavior from
-            // pre-Phase-2d). A resolved override is only used when the
-            // picker says `.preferredBuiltInForBluetoothHeadset`.
-            let preferredUID = resolvePreferredInputDeviceUID()
+            // SPEC §6.5 — the recorder asks this which microphone to use, now
+            // and whenever the devices change.
+            let input = LaneAInputChoice(settingsUID: settings.micDeviceUID, routing: routing)
 
             let newRecorder = laneAFactory(
                 store.laneAURL(for: newSession),
-                preferredUID
+                input
             )
 
             // Lane B is best-effort. Peek at the detector *before*
@@ -1291,64 +1288,6 @@ final class RecordingCoordinator {
                     }
                 }
             }
-        }
-    }
-
-    /// Reads the current CoreAudio route, runs SPEC §6.5's picker, logs
-    /// the decision, and returns the UID to pin (nil = follow system
-    /// default). Returns `nil` on a route-read failure as well — the
-    /// recorder then follows the system default and we log at warning
-    /// rather than blocking Start.
-    ///
-    /// If the user has picked a specific mic in Settings and that UID
-    /// is still present in the current input list, that choice wins
-    /// over the automatic SPEC §6.5 picker. The explicit user choice
-    /// is surfaced in the picker row itself ("Jyst uses the Mac's
-    /// built-in microphone with AirPods…" is a doc note, not an
-    /// override — the user gets what they asked for).
-    private func resolvePreferredInputDeviceUID() -> String? {
-        let selection: MicDeviceSelection.Selection
-        do {
-            let defaultInputID = try routing.defaultInputDevice()
-            let defaultInput = try routing.describe(defaultInputID, 1)
-            let defaultOutput: AudioRouteDetection.Device? =
-                (try? routing.defaultOutputDevice()).flatMap {
-                    try? routing.describe($0, 0)
-                }
-            let availableInputs = (try? routing.allInputDevices()) ?? [defaultInput]
-            if let chosenUID = settings.micDeviceUID,
-                availableInputs.contains(where: { $0.uid == chosenUID })
-            {
-                laneALogger.info(
-                    "Lane A: honouring Settings-chosen mic (uid=\(chosenUID, privacy: .public))"
-                )
-                return chosenUID
-            }
-            selection = MicDeviceSelection.select(
-                defaultInput: defaultInput,
-                defaultOutput: defaultOutput,
-                availableInputs: availableInputs
-            )
-        } catch {
-            laneALogger.warning(
-                "SPEC §6.5 picker skipped (route read failed): \(String(describing: error), privacy: .public)"
-            )
-            return nil
-        }
-
-        switch selection.reason {
-        case .preferredBuiltInForBluetoothHeadset:
-            laneALogger.info(
-                "Lane A: avoiding BT headset input; recording from \(selection.selectedInput.name, privacy: .public) (uid=\(selection.selectedInput.uid, privacy: .public))"
-            )
-            return selection.selectedInput.uid
-        case .noBuiltInFallbackAvailable:
-            laneALogger.error(
-                "Lane A: BT headset is the only input (headless Mac?) — recording from \(selection.selectedInput.name, privacy: .public); audio will be HFP quality"
-            )
-            return nil
-        case .defaultIsSafe:
-            return nil
         }
     }
 }

@@ -16,6 +16,8 @@ public enum AudioRouteDetection {
         case usb
         case aggregate
         case virtual
+        /// An iPhone used as a microphone (Continuity).
+        case continuity
         case other
     }
 
@@ -194,6 +196,9 @@ public enum AudioRouteDetection {
         case kAudioDeviceTransportTypeUSB: return .usb
         case kAudioDeviceTransportTypeAggregate: return .aggregate
         case kAudioDeviceTransportTypeVirtual: return .virtual
+        case kAudioDeviceTransportTypeContinuityCaptureWired,
+            kAudioDeviceTransportTypeContinuityCaptureWireless:
+            return .continuity
         default: return .other
         }
     }

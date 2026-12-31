@@ -62,7 +62,10 @@ struct ScenarioRunner {
             bundleIdentifier: "dev.jyst.FakeCall", bundleURL: fakeCallApp)
         let laneAURL = directory.appendingPathComponent("laneA.pcm")
         let laneBURL = directory.appendingPathComponent("laneB.pcm")
-        let microphone = MicRecorder(outputURL: laneAURL)
+        let microphone = MicRecorder(
+            outputURL: laneAURL,
+            automaticInputDeviceUID: LaneAInputChoice(settingsUID: nil).automaticUID(
+                current:unusable:))
         let system = SystemAudioRecorder(target: target, outputURL: laneBURL)
 
         // Same order as `RecordingCoordinator.runStartFlow`.
