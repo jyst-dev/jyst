@@ -8,6 +8,7 @@
 // the popover and tray label.
 
 import AppKit
+import CoreAudio
 import Foundation
 import JystAppCore
 import JystAudio
@@ -826,6 +827,9 @@ final class RecordingCoordinator {
                 monitor?.pushLaneA(samples: samples)
             }
             try newRecorder.start()
+            // Lane B begins here too, however long it takes to start or the
+            // call app takes to play something (SPEC §6.1).
+            let recordingStart = AudioGetCurrentHostTime()
 
             var laneBRecorder: LaneBRecording?
             if let target = detectedTarget {
@@ -845,6 +849,7 @@ final class RecordingCoordinator {
                         "Lane B silent-track watchdog gave up (pid=\(targetPID, privacy: .public), bundle=\(bundleID, privacy: .public))"
                     )
                 }
+                candidate.recordingStart = recordingStart
                 candidate.liveSink = { [weak monitor] buffer in
                     buffer.samples.withUnsafeBufferPointer { ptr in
                         monitor?.pushLaneB(samples: ptr)

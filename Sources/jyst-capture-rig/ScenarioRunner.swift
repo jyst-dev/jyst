@@ -1,4 +1,5 @@
 import CaptureRigCore
+import CoreAudio
 import Foundation
 import JystAudio
 
@@ -52,7 +53,8 @@ struct ScenarioRunner {
         defer { for player in participants.values { player.stop() } }
         for (index, participant) in scenario.participants.enumerated()
         where participant.launchesAt == nil {
-            participants[index] = try Player.launch(helperPath, level: Self.callLevel)
+            participants[index] = try Player.launch(
+                helperPath, level: Self.callLevel, opensLater: participant.opensOutputAt != nil)
         }
 
         let target = CallTargetDetector.Target(
@@ -66,6 +68,7 @@ struct ScenarioRunner {
         // Same order as `RecordingCoordinator.runStartFlow`.
         let recordingStart = HostClock.now()
         try microphone.start()
+        system.recordingStart = AudioGetCurrentHostTime()
         do {
             try system.start()
         } catch {
@@ -87,6 +90,11 @@ struct ScenarioRunner {
                 let player = try Player.launch(helperPath, level: Self.callLevel)
                 participants[index] = player
                 cue(player, participant.events)
+            }
+            for (index, participant) in scenario.participants.enumerated() {
+                guard let opensOutputAt = participant.opensOutputAt else { continue }
+                try await sleep(until: eventsStart + opensOutputAt)
+                participants[index]?.openOutput()
             }
             if let change {
                 try await sleep(until: eventsStart + change.at)
@@ -141,11 +149,15 @@ final class Player {
 
     var pid: pid_t { process.processIdentifier }
 
-    /// Returns once the process has its audio output open.
-    static func launch(_ path: String, level: Float, deviceUID: String? = nil) throws -> Player {
+    /// Returns once the process has its audio output open, or with `opensLater`
+    /// ready to open.
+    static func launch(
+        _ path: String, level: Float, deviceUID: String? = nil, opensLater: Bool = false
+    ) throws -> Player {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = ["play", "\(level)"] + (deviceUID.map { [$0] } ?? [])
+        process.arguments =
+            [opensLater ? "play-later" : "play", "\(level)"] + (deviceUID.map { [$0] } ?? [])
         let input = Pipe()
         let output = Pipe()
         process.standardInput = input
@@ -165,6 +177,10 @@ final class Player {
 
     func play(_ marker: Marker, at hostSeconds: Double) {
         try? input.write(contentsOf: Data("\(marker.id) \(hostSeconds)\n".utf8))
+    }
+
+    func openOutput() {
+        try? input.write(contentsOf: Data("open\n".utf8))
     }
 
     func stop() {

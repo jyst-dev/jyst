@@ -3,6 +3,7 @@
 // the terminal's permissions instead of the rig's and Lane B records silence.
 //
 //   play <level> [device uid]                  one marker player
+//   play-later <level>                         one that opens its output when told
 //   restore <work dir>                         put default audio devices back
 //   run <work dir> <fake call app> [scenario ...]
 
@@ -79,6 +80,14 @@ case "play" where arguments.count >= 2:
     do {
         guard let level = Float(arguments[1]) else { throw RigError("bad level") }
         try MarkerPlayer.run(level: level, deviceUID: arguments.dropFirst(2).first)
+    } catch {
+        fail("\(error)")
+    }
+
+case "play-later" where arguments.count == 2:
+    do {
+        guard let level = Float(arguments[1]) else { throw RigError("bad level") }
+        try MarkerPlayer.run(level: level, deviceUID: nil, opensLater: true)
     } catch {
         fail("\(error)")
     }

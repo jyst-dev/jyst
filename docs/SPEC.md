@@ -87,7 +87,7 @@ CLI (`jyst`) and MCP (`JystMCP`) modules return with v0.3.0 when MCP lands.
 - **Lane A (Mic → `You`):** `AVAudioEngine` input, 16 kHz mono.
 - **Lane B (System/App → `Others`):** Core Audio Tap (`CATapDescription`) targeting the active call process, 16 kHz mono.
 - Run ASR independently per lane; never mix before transcription.
-- **Each lane keeps real time.** When a device change or a hold-up interrupts a lane, the missing time is written as silence, so everything after it stays in the right place relative to the other lane.
+- **Each lane keeps real time.** Both begin when the recording begins, even if the call app plays nothing until later. When a device change or a hold-up interrupts a lane, the missing time is written as silence, so everything after it stays in the right place relative to the other lane.
 - Spool raw buffers to local disk files with `0600` permissions during recording; do not hold sessions in RAM.
 
 ### 6.2 Call Detection (No Screen Recording Permission)
@@ -524,7 +524,7 @@ Records real audio with the shipped `MicRecorder` and `SystemAudioRecorder`, the
 
 - **Lane B source:** a stand-in call app whose helper processes play a different frequency sweep for each participant.
 - **Lane A source:** sweeps played through the speakers, which the microphone hears in the room.
-- **Scenarios:** several participants, an audio process that starts mid-recording, a microphone change, and an output change.
+- **Scenarios:** several participants, an audio process that starts mid-recording, a call app that plays nothing at first, a microphone change, and an output change.
 - **Checks:** every sweep is in the right lane; the local sweeps are not in Lane B; neither lane stops early; each lane keeps time and lines up with the other to within 0.2 s. A silent lane fails, and is never skipped.
 
 macOS ties the Microphone and System Audio Recording permissions to the app's signature. The script signs the rig with a certificate it creates in `.local/capture-rig/`, so the permissions are asked for once and survive rebuilds. `swift test` cannot do this, which is why the rig is a separate app.
