@@ -175,8 +175,10 @@ final class RecordingCoordinator {
     /// was wired. Consumed in `onShouldPresentPopover.didSet`.
     private var pendingPopoverOpen = false
 
-    /// Set by `AppDelegate` so the popover's "Settings…" row can
-    /// close the popover when it dispatches to the Settings window.
+    /// Set by `AppDelegate`. Closes the popover when the user clicks
+    /// Start recording, when the Call detected prompt goes away
+    /// without a recording, and when the "Settings…" row dispatches
+    /// to the Settings window.
     /// The popover uses `.applicationDefined` behaviour (not
     /// `.transient`), so activating another window does not dismiss
     /// it — we close it here explicitly to keep the Settings window
@@ -332,7 +334,7 @@ final class RecordingCoordinator {
 
     /// Applies a reducer `Transition` back to the coordinator —
     /// updates carry-state, flips UIState per the facet change, and
-    /// fires the popover-open callback when asked.
+    /// fires the popover open/close callbacks when asked.
     private func apply(_ transition: CallDetectionReducer.Transition) {
         callDetection = transition.newState
         switch transition.facetChange {
@@ -361,6 +363,12 @@ final class RecordingCoordinator {
                 pendingPopoverOpen = true
             }
         }
+        if transition.shouldClosePopover {
+            // The prompt is gone, so an open that is still waiting for
+            // its callback must not surface the Idle menu.
+            pendingPopoverOpen = false
+            onShouldDismissPopover?()
+        }
     }
 
     /// User clicked the primary action button. State transitions
@@ -371,6 +379,7 @@ final class RecordingCoordinator {
         case .idle, .nothingRecorded:
             dismissActiveCallForThisSession()
             state = .requestingPermission
+            onShouldDismissPopover?()
             Task { [bundleID = callDetection.activeCallInstance?.bundleIdentifier] in
                 await runStartFlow(detectedBundleID: bundleID)
             }
@@ -383,6 +392,7 @@ final class RecordingCoordinator {
             // "Recording Zoom"/"Recording Teams" header.
             dismissActiveCallForThisSession()
             state = .requestingPermission
+            onShouldDismissPopover?()
             Task { [bundleID = callDetection.activeCallInstance?.bundleIdentifier] in
                 await runStartFlow(detectedBundleID: bundleID)
             }
@@ -789,7 +799,7 @@ final class RecordingCoordinator {
         let permission: MicPermission =
             current == .authorized ? current : await MicPermission.request()
         guard permission == .authorized else {
-            state = .permissionDenied
+            failStart(.permissionDenied)
             return
         }
 
@@ -865,7 +875,7 @@ final class RecordingCoordinator {
                     _ = try? newRecorder.stop()
                     try? FileManager.default.removeItem(at: newSession.directory)
                     settings.lastKnownSARStatus = .denied
-                    state = .systemAudioRecordingDenied
+                    failStart(.systemAudioRecordingDenied)
                     return
                 } catch {
                     laneBLogger.error(
@@ -904,8 +914,16 @@ final class RecordingCoordinator {
             if let createdSession {
                 try? FileManager.default.removeItem(at: createdSession.directory)
             }
-            state = .error(error.localizedDescription)
+            failStart(.error(error.localizedDescription))
         }
+    }
+
+    /// Shows why a recording could not start. Start recording closes
+    /// the popover (SPEC §10.5), so a failure has to bring it back or
+    /// the user would believe the call is being recorded.
+    private func failStart(_ failure: UIState) {
+        state = failure
+        onShouldPresentPopover?()
     }
 
     private func runStopFlow() async {

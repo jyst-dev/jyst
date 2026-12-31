@@ -95,6 +95,7 @@ struct CallDetectionReducerTests {
         )
         #expect(out.facetChange == .toIdle)
         #expect(!out.shouldOpenPopover)
+        #expect(out.shouldClosePopover, "an ended call must not leave the Idle menu floating")
         #expect(out.newState.activeCallInstance == nil)
         #expect(out.newState.dismissedCallIDs.isEmpty)
     }
@@ -107,6 +108,7 @@ struct CallDetectionReducerTests {
             state: Reducer.State(activeCallInstance: Self.zoom())
         )
         #expect(out.facetChange == .none)
+        #expect(!out.shouldClosePopover)
         #expect(out.newState.activeCallInstance == nil)
     }
 
@@ -138,17 +140,19 @@ struct CallDetectionReducerTests {
         let out = Reducer.settleAfterFlow(state: Reducer.State())
         #expect(out.facetChange == .toIdle)
         #expect(!out.shouldOpenPopover)
+        #expect(!out.shouldClosePopover, "only the prompt closes itself")
     }
 
-    // MARK: - dismissingDetectedCall (Not now button OR auto-dismiss on user close)
+    // MARK: - dismissingDetectedCall (Not now button OR countdown expiry)
 
-    @Test("dismissingDetectedCall adds call id and flips to idle")
+    @Test("dismissingDetectedCall adds call id, flips to idle, closes popover")
     func dismissPromptAddsCallIDAndGoesIdle() {
         let out = Reducer.dismissingDetectedCall(
             facet: .callDetected(bundleIdentifier: "us.zoom.xos"),
             state: Reducer.State(activeCallInstance: Self.zoom())
         )
         #expect(out.facetChange == .toIdle)
+        #expect(out.shouldClosePopover)
         #expect(out.newState.dismissedCallIDs.contains("zoom-1"))
     }
 
@@ -159,6 +163,7 @@ struct CallDetectionReducerTests {
             state: Reducer.State()
         )
         #expect(out.facetChange == .none)
+        #expect(!out.shouldClosePopover)
         #expect(out.newState.dismissedCallIDs.isEmpty)
     }
 
@@ -196,11 +201,8 @@ struct CallDetectionReducerTests {
         #expect(open.shouldOpenPopover)
         state = open.newState
 
-        // 2. User closes the popover without choosing → implicit
-        //    Not now for zoom-1. The coordinator routes this through
-        //    `popoverWasDismissedByUser` → `dismissingDetectedCall`
-        //    (programmatic status-button closes are filtered out at
-        //    the AppKit layer and never reach the reducer).
+        // 2. User clicks Not now (or the countdown reaches 0) for
+        //    zoom-1.
         let dismiss = Reducer.dismissingDetectedCall(
             facet: .callDetected(bundleIdentifier: "us.zoom.xos"),
             state: state

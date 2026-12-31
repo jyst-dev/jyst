@@ -71,13 +71,21 @@ public enum CallDetectionReducer {
         /// A→B bundle flip does NOT re-open the popover because the
         /// user has had a chance to act on the prompt already.
         public var shouldOpenPopover: Bool
+        /// Signal that the popover should be closed. Set whenever the
+        /// prompt goes away without a recording: Not now, countdown
+        /// expiry, or the call ending. Outside clicks do not close
+        /// the prompt (SPEC §10.5), so without this the Idle menu
+        /// would be left floating over the user's other windows.
+        public var shouldClosePopover: Bool
 
         public init(
-            facetChange: FacetChange, newState: State, shouldOpenPopover: Bool
+            facetChange: FacetChange, newState: State, shouldOpenPopover: Bool,
+            shouldClosePopover: Bool = false
         ) {
             self.facetChange = facetChange
             self.newState = newState
             self.shouldOpenPopover = shouldOpenPopover
+            self.shouldClosePopover = shouldClosePopover
         }
     }
 
@@ -129,7 +137,8 @@ public enum CallDetectionReducer {
 
             if case .callDetected = facet {
                 return Transition(
-                    facetChange: .toIdle, newState: newState, shouldOpenPopover: false)
+                    facetChange: .toIdle, newState: newState, shouldOpenPopover: false,
+                    shouldClosePopover: true)
             }
             return Transition(
                 facetChange: .none, newState: newState, shouldOpenPopover: false)
@@ -155,12 +164,11 @@ public enum CallDetectionReducer {
         return Transition(facetChange: .toIdle, newState: state, shouldOpenPopover: false)
     }
 
-    /// User chose to dismiss — either by clicking **Not now** on the
-    /// prompt or by closing the auto-opened popover without choosing
-    /// (SPEC §10.5). The coordinator distinguishes "user closed" from
-    /// "programmatically closed" at the AppKit layer and only calls
-    /// this reducer when a dismissal is intended; here we just add
-    /// the active call id to the dismissal set and return to idle.
+    /// User clicked **Not now** on the prompt, or its countdown
+    /// reached 0 (SPEC §10.5). Adds the active call id to the
+    /// dismissal set, returns to idle, and closes the popover.
+    /// Closing the popover by hand is not a dismissal and never
+    /// reaches this reducer.
     public static func dismissingDetectedCall(
         facet: CurrentFacet, state: State
     ) -> Transition {
@@ -171,7 +179,9 @@ public enum CallDetectionReducer {
         if let instance = state.activeCallInstance {
             newState.dismissedCallIDs.insert(instance.callID)
         }
-        return Transition(facetChange: .toIdle, newState: newState, shouldOpenPopover: false)
+        return Transition(
+            facetChange: .toIdle, newState: newState, shouldOpenPopover: false,
+            shouldClosePopover: true)
     }
 
     /// User clicked **Start recording** manually with no detected

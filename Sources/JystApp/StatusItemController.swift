@@ -33,7 +33,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private let coordinator: RecordingCoordinator
     /// Global event monitor used while the popover is shown. Fires on
     /// mouse-down events outside the app (status bar, Dock, other
-    /// windows, the desktop) and closes the popover. See
+    /// windows, the desktop) and closes the popover, except while the
+    /// Call detected prompt is up. See
     /// `installClickMonitor()` for why this replaces the built-in
     /// `.transient` behavior.
     private var outsideClickMonitor: Any?
@@ -90,9 +91,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     /// Closes the popover programmatically. No-op if not shown. Used
-    /// by the "Settings…" row: the Settings window takes focus but
-    /// the popover's `.applicationDefined` behaviour doesn't dismiss
-    /// it on another window activation, so we close it explicitly.
+    /// on Start recording, when the Call detected prompt goes away (Not
+    /// now, countdown expiry, call ended), and by the "Settings…" row: the Settings
+    /// window takes focus but the popover's `.applicationDefined`
+    /// behaviour doesn't dismiss it on another window activation, so
+    /// we close it explicitly.
     func closePopover() {
         guard popover.isShown else { return }
         popover.performClose(nil)
@@ -238,6 +241,12 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     /// on the status button (handled by `togglePopover`) and clicks
     /// inside the popover (handled by `MenuRow` buttons) stay
     /// unaffected. Removed in `popoverDidClose`.
+    ///
+    /// The Call detected prompt ignores outside clicks (SPEC §10.5):
+    /// people click around while joining a call and would lose the
+    /// prompt before reading it. The state is checked per click, not
+    /// at install time, because the popover can enter or leave the
+    /// prompt while it is already open.
     private func installClickMonitor() {
         removeClickMonitor()
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
@@ -245,6 +254,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                if case .callDetected = self.coordinator.state { return }
                 if self.popover.isShown {
                     self.popover.performClose(nil)
                 }
