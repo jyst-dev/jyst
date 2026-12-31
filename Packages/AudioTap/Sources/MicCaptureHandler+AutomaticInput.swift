@@ -14,10 +14,13 @@ private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", catego
 final class MicAutomaticInput: @unchecked Sendable {
     // Set before the capture starts.
 
-    /// The app's rule. Given the UID recorded from so far, if any, it answers
-    /// the UID to record from, or nil when the devices cannot be read. Called
-    /// off the main queue, because it reads them from Core Audio.
-    var rule: (@Sendable (_ current: String?) -> String?)?
+    typealias Rule = @Sendable (_ current: String?, _ unusable: Set<String>) -> String?
+
+    /// The app's rule. Given the UID recorded from so far, if any, and those
+    /// that cannot be used, it answers the UID to record from, or nil when the
+    /// devices cannot be read or none is left. Called off the main queue,
+    /// because it reads them from Core Audio.
+    var rule: Rule?
     /// Whether the microphone with a UID could be opened right now.
     var isReady: @Sendable (String) -> Bool = { MicInputSession.isReady(uid: $0) }
     /// Registers a listener for the system default output, which the rule
@@ -31,10 +34,13 @@ final class MicAutomaticInput: @unchecked Sendable {
     /// Seconds to wait after a change before asking the rule, so the changes
     /// one device makes are answered once.
     static let settleTime: TimeInterval = 0.3
+    /// Kept short: an attempt that misses its deadline ends the track.
+    private static let readyWaits = 5
+    private static let readyWait: TimeInterval = 0.1
     fileprivate static let maxLooks = 30
     fileprivate static let maxRestartsPerChange = 3
 
-    fileprivate let queue = DispatchQueue(label: "com.meetingtranscriber.audiotap.mic-automatic", qos: .userInitiated)
+    let queue = DispatchQueue(label: "com.meetingtranscriber.audiotap.mic-automatic", qos: .userInitiated)
 
     // Main queue only.
 
@@ -53,13 +59,19 @@ final class MicAutomaticInput: @unchecked Sendable {
         /// The rule's microphones that were there and did not open. Each try
         /// cuts a gap, so one is tried again only after it was gone.
         var refused: Set<String> = []
+        /// The microphone recorded from last went away since the capture stalled.
+        var wentAway = false
     }
 
     private let shared = OSAllocatedUnfairLock(initialState: Shared())
 
-    fileprivate func noteInUse(_ uid: String?) {
-        guard let uid else { return }
-        shared.withLock { $0.current = uid }
+    func noteInUse(_ uid: String?) {
+        shared.withLock { state in
+            state.wentAway = false
+            guard let uid else { return }
+            state.current = uid
+            state.refused.remove(uid)
+        }
     }
 
     fileprivate func noteAttempt(_ uid: String?) {
@@ -76,33 +88,60 @@ final class MicAutomaticInput: @unchecked Sendable {
         }
     }
 
-    /// What to open now, nil for the system default input: when the rule's
-    /// microphone refused before, or does not get ready.
-    fileprivate func pick() -> String? {
-        let current = shared.withLock { $0.current }
-        guard let uid = rule?(current) ?? current else { return nil }
-        guard waitUntilReady(uid) else { return nil }
-        return shared.withLock { $0.refused.contains(uid) } ? nil : uid
+    /// What to open now, nil for the system default input when nothing the
+    /// rule names can be used. A microphone that is not ready gets half a
+    /// second, all of them together; the rule is asked again meanwhile, since
+    /// one that is being unplugged is still listed for a moment.
+    fileprivate func pick(excluding configured: String?) -> String? {
+        guard let rule else { return nil }
+        let state = shared.withLock { $0 }
+        var unusable = state.refused
+        if let configured { unusable.insert(configured) }
+        var waitsLeft = Self.readyWaits
+        while true {
+            let uid = rule(state.current, unusable)
+            if let uid, isReady(uid) { return uid }
+            if waitsLeft > 0 {
+                waitsLeft -= 1
+                Thread.sleep(forTimeInterval: Self.readyWait)
+            } else if let uid, unusable.insert(uid).inserted {
+                continue
+            } else {
+                break
+            }
+        }
+        // The devices could not be read: go on with the one there was.
+        guard let current = state.current, !unusable.contains(current), isReady(current) else { return nil }
+        return current
     }
 
     /// What the running recording should be on, nil when that is not known or
     /// not ready yet, and there is reason to look again.
-    fileprivate func look(defaultUID: () -> String?) -> String? {
-        guard let uid = rule?(shared.withLock { $0.current }) else { return nil }
-        guard isReady(uid) else {
-            _ = shared.withLock { $0.refused.remove(uid) }
-            return nil
+    fileprivate func look(excluding configured: String?) -> String? {
+        let refused = shared.withLock { $0.refused }
+        let gone = refused.filter { !isReady($0) }
+        let state = shared.withLock { state in
+            state.refused.subtract(gone)
+            return state
         }
-        guard shared.withLock({ $0.refused.contains(uid) }) else { return uid }
-        return defaultUID().flatMap { isReady($0) ? $0 : nil }
+        if let current = state.current, !isReady(current) { shared.withLock { $0.wentAway = true } }
+        var unusable = state.refused
+        if let configured { unusable.insert(configured) }
+        guard let uid = rule?(state.current, unusable), isReady(uid) else { return nil }
+        return uid
     }
 
-    /// About a second, as `MicInputSession` gives a device in the middle of a
-    /// change.
+    /// Whether `uid` may bring back a capture that stalled: another microphone
+    /// than the one it stalled on, or that one after it was gone.
+    fileprivate func mayRevive(on uid: String) -> Bool {
+        shared.withLock { $0.wentAway || $0.current != uid }
+    }
+
+    /// Half a second for a device in the middle of a change.
     fileprivate func waitUntilReady(_ uid: String) -> Bool {
-        for _ in 0 ..< 10 {
+        for _ in 0 ..< Self.readyWaits {
             if isReady(uid) { return true }
-            Thread.sleep(forTimeInterval: 0.1)
+            Thread.sleep(forTimeInterval: Self.readyWait)
         }
         return isReady(uid)
     }
@@ -110,10 +149,10 @@ final class MicAutomaticInput: @unchecked Sendable {
 
 extension MicCaptureHandler {
     /// Decides the microphone while no configured one is in use, in place of
-    /// the system default input: given the UID recorded from so far, answers
-    /// the UID to record from, or nil when it cannot tell. Set before `start`;
-    /// called off the main queue.
-    public var automaticInputDeviceUID: (@Sendable (_ current: String?) -> String?)? {
+    /// the system default input: given the UID recorded from so far and those
+    /// that cannot be used, answers the UID to record from, or nil when it
+    /// cannot tell. Set before `start`; called off the main queue.
+    public var automaticInputDeviceUID: (@Sendable (_ current: String?, _ unusable: Set<String>) -> String?)? {
         get { automaticInput.rule }
         set { automaticInput.rule = newValue }
     }
@@ -131,7 +170,8 @@ extension MicCaptureHandler {
                 recordPinFailure(isListed ? .refused : .absent)
             }
         }
-        let uid = automaticInput.pick()
+        // Asked for another one, so not the configured one again.
+        let uid = automaticInput.pick(excluding: selectedDeviceUID)
         automaticInput.noteAttempt(uid)
         return uid
     }
@@ -139,19 +179,27 @@ extension MicCaptureHandler {
     /// The rule decides, rather than a configured microphone that is in use.
     private var followsAutomaticInput: Bool {
         guard automaticInput.rule != nil else { return false }
+        // A stalled capture that has a configured microphone waits for that
+        // one (`+DeviceReturn`).
+        guard isRecording else { return selectedDeviceUID == nil && isStalledForAutomaticInput }
         return selectedDeviceUID == nil || session.boundInputDevice?.uid != selectedDeviceUID
     }
 
+    private var isStalledForAutomaticInput: Bool {
+        arbiter.withLock { $0.phase == .stalled }
+    }
+
     /// The default input, the default output or the list of devices changed.
-    /// Returns whether the rule answers it. Main queue.
+    /// Returns whether the rule alone answers it for a running recording.
+    /// Main queue.
     @discardableResult
     func noteAutomaticInputChange() -> Bool {
-        guard isRecording, followsAutomaticInput else { return false }
+        guard followsAutomaticInput else { return false }
         automaticInput.change += 1
         automaticInput.restarts = 0
         automaticInput.looks = 0
         checkAutomaticInput(after: MicAutomaticInput.settleTime)
-        return true
+        return isRecording
     }
 
     /// After every adoption, the first one included: a change that came while
@@ -172,11 +220,10 @@ extension MicCaptureHandler {
 
     /// Restarts on the rule's microphone if the recording is on another one.
     private func checkAutomaticInput() {
-        guard isRecording, followsAutomaticInput else { return }
-        let (input, change) = (automaticInput, automaticInput.change)
-        let readDefaultInputUID = inputListenerRegistrar.readDefaultInputUID
+        guard followsAutomaticInput else { return }
+        let (input, change, configured) = (automaticInput, automaticInput.change, selectedDeviceUID)
         input.queue.async { [weak self] in
-            let wanted = input.look(defaultUID: readDefaultInputUID)
+            let wanted = input.look(excluding: configured)
             DispatchQueue.main.async { [weak self] in
                 guard let self, change == automaticInput.change else { return }
                 if let wanted {
@@ -190,7 +237,12 @@ extension MicCaptureHandler {
     }
 
     private func moveToAutomaticInput(_ wanted: String) {
-        guard isRecording, followsAutomaticInput, session.boundInputDevice?.uid != wanted else { return }
+        guard followsAutomaticInput else { return }
+        guard isRecording else {
+            if automaticInput.mayRevive(on: wanted) { handleDeviceChange() }
+            return
+        }
+        guard session.boundInputDevice?.uid != wanted else { return }
         guard automaticInput.restarts < MicAutomaticInput.maxRestartsPerChange else {
             logger.error("Mic: the microphone to use did not come up, keeping the one in use")
             return

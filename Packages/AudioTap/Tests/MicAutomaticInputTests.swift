@@ -21,6 +21,7 @@ final class MicAutomaticInputTests: XCTestCase {
             var input = ScriptedInputHAL.builtIn
             var headsetPlays = false
             var hasBuiltIn = true
+            var hasUSB = false
             var isUnreadable = false
             var onInput: (@Sendable () -> Void)?
             var onOutput: (@Sendable () -> Void)?
@@ -49,14 +50,20 @@ final class MicAutomaticInputTests: XCTestCase {
             )
         }
 
-        var rule: @Sendable (String?) -> String? {
-            { current in
+        /// As `LaneAInputChoice` in Jyst.
+        var rule: MicAutomaticInput.Rule {
+            { current, unusable in
                 self.state.withLock { state in
                     if state.isUnreadable { return nil }
-                    let builtIn = "uid-\(ScriptedInputHAL.builtIn)"
-                    let avoids = state.input == ScriptedInputHAL.headset && state.hasBuiltIn
-                        && (state.headsetPlays || current == builtIn)
-                    return avoids ? builtIn : "uid-\(state.input)"
+                    let headset = "uid-\(ScriptedInputHAL.headset)"
+                    let input = "uid-\(state.input)"
+                    let others = [
+                        state.hasBuiltIn ? "uid-\(ScriptedInputHAL.builtIn)" : nil,
+                        state.hasUSB ? "uid-\(MicAutomaticInputTests.usb)" : nil,
+                    ].compactMap(\.self).filter { !unusable.contains($0) }
+                    if input == headset, let current, others.contains(current) { return current }
+                    if input != headset || !state.headsetPlays, !unusable.contains(input) { return input }
+                    return others.first ?? (input != headset || unusable.contains(headset) ? nil : headset)
                 }
             }
         }
@@ -123,6 +130,7 @@ final class MicAutomaticInputTests: XCTestCase {
     }
 
     private func connectUSB() {
+        route.state.withLock { $0.hasUSB = true }
         device.reconnect(Self.usb, as: "uid-\(Self.usb)")
     }
 
@@ -462,6 +470,117 @@ final class MicAutomaticInputTests: XCTestCase {
         settle()
 
         XCTAssertEqual(opened, [Device.builtIn])
+    }
+
+    /// Another process takes the configured microphone, which was in use.
+    func testTheMicrophoneInUseThatRefusesIsReplacedByAnotherNotTheHeadset() throws {
+        connectUSB()
+        device.setDefaultInput(Device.headset)
+        route.state.withLock { $0.input = Device.headset; $0.headsetPlays = true }
+        let handler = try start("uid-\(Self.usb)")
+        defer { handler.stop() }
+        device.refuseToOpen(Self.usb)
+
+        device.raise(.stoppedAbnormally, on: Self.usb)
+
+        XCTAssertTrue(wait(15) { isOn(Device.builtIn, handler) })
+        XCTAssertFalse(opened.contains(Device.headset))
+    }
+
+    /// Unplugged, but listed for a moment longer.
+    func testAMicrophoneBeingUnpluggedIsNotReplacedByTheHeadset() throws {
+        connectUSB()
+        device.setDefaultInput(Self.usb)
+        route.state.withLock { $0.input = Self.usb }
+        let handler = try start()
+        defer { handler.stop() }
+        XCTAssertTrue(isOn(Self.usb, handler))
+
+        route.state.withLock { $0.input = Device.headset; $0.headsetPlays = true }
+        device.setDefaultInput(Device.headset)
+        device.disconnect(Self.usb)
+
+        XCTAssertTrue(wait { isOn(Device.builtIn, handler) })
+        XCTAssertFalse(opened.contains(Device.headset))
+    }
+
+    /// It failed once and then came up as the system default.
+    func testAMicrophoneThatCameUpAfterAllIsNotLeftForTheHeadset() throws {
+        route.state.withLock { $0.hasBuiltIn = true }
+        device.refuseToOpen(Device.builtIn)
+        let device = device
+        let tries = TestCounter()
+        device.whileStarting {
+            tries.increment()
+            if tries.total == 1 { device.openAgain(Device.builtIn) }
+        }
+        let handler = try start()
+        defer { handler.stop() }
+        XCTAssertEqual(opened, [Device.builtIn, Device.builtIn])
+
+        setHeadsetPlays(true)
+        setInput(Device.headset)
+        settle()
+
+        XCTAssertEqual(opened, [Device.builtIn, Device.builtIn])
+    }
+
+    /// Unplugged and plugged in again, a microphone that refused gets another try.
+    func testARefusedMicrophoneIsTriedAgainAfterItWasGone() throws {
+        device.setDefaultInput(Device.headset)
+        route.state.withLock { $0.input = Device.headset; $0.headsetPlays = true }
+        device.refuseToOpen(Device.builtIn)
+        let handler = try start()
+        defer { handler.stop() }
+        XCTAssertTrue(isOn(Device.headset, handler))
+
+        device.disconnect(Device.builtIn)
+        route.state.withLock { state in
+            state.hasBuiltIn = false
+            return state.onDevices
+        }?()
+        settle()
+        device.openAgain(Device.builtIn)
+        device.reconnect(Device.builtIn, as: "uid-\(Device.builtIn)")
+        route.state.withLock { state in
+            state.hasBuiltIn = true
+            return state.onDevices
+        }?()
+
+        XCTAssertTrue(wait { isOn(Device.builtIn, handler) })
+    }
+
+    /// The rule's microphone stalled. A change of the devices alone does not
+    /// revive it, its return after it was gone does.
+    func testAStalledMicrophoneIsRevivedWhenItIsBack() throws {
+        let harness = MicWatchdogHarness()
+        defer { harness.tearDown() }
+        let handler = try harness.makeHandler()
+        let ready = OSAllocatedUnfairLock(initialState: true)
+        handler.automaticInput.isReady = { _ in ready.withLock { $0 } }
+        handler.automaticInputDeviceUID = { _, _ in "mic" }
+        handler.automaticInput.noteInUse("mic")
+        harness.clock.advance(by: 120) { settle(handler) }
+        XCTAssertEqual(harness.stalls.count, 1)
+        let stalled = harness.sessions.count
+
+        func change() {
+            handler.noteAutomaticInputChange()
+            harness.clock.advance(by: MicAutomaticInput.settleTime + 0.1)
+            handler.automaticInput.queue.sync {}
+            settle(handler)
+            settle(handler)
+        }
+        change()
+        XCTAssertEqual(harness.sessions.count, stalled, "nothing about the microphone changed")
+
+        ready.withLock { $0 = false }
+        change()
+        ready.withLock { $0 = true }
+        change()
+
+        XCTAssertEqual(harness.sessions.count, stalled + 1)
+        XCTAssertTrue(handler.isRecording)
     }
 
     func testStoppingRemovesEveryListener() throws {

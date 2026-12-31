@@ -55,13 +55,14 @@ struct LaneAInputChoiceTests {
     func airPodsConnectLater() {
         let mac = Mac(input: Self.macbook, output: Self.speakers, inputs: [Self.macbook])
         let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
-        #expect(choice.automaticUID(current: nil) == Self.macbook.uid)
+        #expect(choice.automaticUID(current: nil, unusable: []) == Self.macbook.uid)
 
         // Between the two changes, and after both.
         for output in [Self.speakers, Self.airpods] {
             mac.change(
                 input: Self.airpods, output: output, inputs: [Self.macbook, Self.airpods])
-            #expect(choice.automaticUID(current: Self.macbook.uid) == Self.macbook.uid)
+            #expect(
+                choice.automaticUID(current: Self.macbook.uid, unusable: []) == Self.macbook.uid)
         }
     }
 
@@ -70,7 +71,7 @@ struct LaneAInputChoiceTests {
         let mac = Mac(
             input: Self.airpods, output: Self.airpods, inputs: [Self.airpods, Self.macbook])
         let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
-        #expect(choice.automaticUID(current: nil) == Self.macbook.uid)
+        #expect(choice.automaticUID(current: nil, unusable: []) == Self.macbook.uid)
     }
 
     @Test("A USB microphone is followed, and kept when AirPods connect")
@@ -78,14 +79,14 @@ struct LaneAInputChoiceTests {
         let inputs = [Self.macbook, Self.airpods, Self.usb]
         let mac = Mac(input: Self.usb, output: Self.airpods, inputs: inputs)
         let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
-        #expect(choice.automaticUID(current: Self.macbook.uid) == Self.usb.uid)
+        #expect(choice.automaticUID(current: Self.macbook.uid, unusable: []) == Self.usb.uid)
 
         mac.change(input: Self.airpods, output: Self.airpods, inputs: inputs)
-        #expect(choice.automaticUID(current: Self.usb.uid) == Self.usb.uid)
+        #expect(choice.automaticUID(current: Self.usb.uid, unusable: []) == Self.usb.uid)
 
         mac.change(
             input: Self.airpods, output: Self.airpods, inputs: [Self.macbook, Self.airpods])
-        #expect(choice.automaticUID(current: Self.usb.uid) == Self.macbook.uid)
+        #expect(choice.automaticUID(current: Self.usb.uid, unusable: []) == Self.macbook.uid)
     }
 
     @Test("AirPods are recorded when there is no other microphone, not Lane B's own device")
@@ -93,7 +94,48 @@ struct LaneAInputChoiceTests {
         let laneB = Self.device(9, "audiotap-123", .aggregate)
         let mac = Mac(input: Self.airpods, output: Self.airpods, inputs: [Self.airpods, laneB])
         let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
-        #expect(choice.automaticUID(current: Self.airpods.uid) == Self.airpods.uid)
+        #expect(choice.automaticUID(current: Self.airpods.uid, unusable: []) == Self.airpods.uid)
+    }
+
+    @Test("A microphone that cannot be used is replaced by the next one, AirPods last")
+    func unusableMicrophones() {
+        let inputs = [Self.airpods, Self.usb, Self.macbook]
+        let mac = Mac(input: Self.airpods, output: Self.airpods, inputs: inputs)
+        let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
+        #expect(
+            choice.automaticUID(current: Self.usb.uid, unusable: [Self.usb.uid])
+                == Self.macbook.uid)
+        #expect(
+            choice.automaticUID(
+                current: Self.usb.uid, unusable: [Self.usb.uid, Self.macbook.uid])
+                == Self.airpods.uid)
+
+        mac.change(input: Self.usb, output: Self.airpods, inputs: inputs)
+        #expect(
+            choice.automaticUID(current: Self.usb.uid, unusable: [Self.usb.uid])
+                == Self.macbook.uid)
+        #expect(
+            choice.automaticUID(current: nil, unusable: Set(inputs.map(\.uid))) == nil)
+    }
+
+    @Test("AirPods that are not the default do not replace a default that failed")
+    func failedDefault() {
+        let mac = Mac(
+            input: Self.macbook, output: Self.speakers, inputs: [Self.macbook, Self.airpods])
+        let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
+        #expect(choice.automaticUID(current: nil, unusable: [Self.macbook.uid]) == nil)
+    }
+
+    @Test("A virtual device is used only when it is the default")
+    func virtualDevice() {
+        let teams = Self.device(8, "Microsoft Teams Audio", .virtual)
+        let mac = Mac(input: Self.airpods, output: Self.airpods, inputs: [Self.airpods, teams])
+        let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
+        #expect(choice.automaticUID(current: nil, unusable: []) == Self.airpods.uid)
+        #expect(choice.automaticUID(current: teams.uid, unusable: []) == Self.airpods.uid)
+
+        mac.change(input: teams, output: Self.airpods, inputs: [Self.airpods, teams])
+        #expect(choice.automaticUID(current: nil, unusable: []) == teams.uid)
     }
 
     @Test("Devices that cannot be read give no answer")
@@ -102,7 +144,7 @@ struct LaneAInputChoiceTests {
         var routing = mac.routing
         routing.allInputDevices = { throw AudioRouteDetection.Error.noDefaultDevice }
         let choice = LaneAInputChoice(settingsUID: nil, routing: routing)
-        #expect(choice.automaticUID(current: Self.macbook.uid) == nil)
+        #expect(choice.automaticUID(current: Self.macbook.uid, unusable: []) == nil)
     }
 
     @Test("A microphone chosen in Settings counts only when it is connected")

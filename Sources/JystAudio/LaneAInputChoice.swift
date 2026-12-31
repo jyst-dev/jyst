@@ -32,38 +32,54 @@ public struct LaneAInputChoice: Sendable {
     }
 
     /// The microphone to use while the chosen one is not in use, given the one
-    /// recorded from so far. Nil when the devices cannot be read. Reads Core
-    /// Audio, so not for the main thread while a recording runs.
-    public func automaticUID(current: String?) -> String? {
-        let selection: MicDeviceSelection.Selection
+    /// recorded from so far and those that cannot be used. Nil when the devices
+    /// cannot be read or none is left. Reads Core Audio, so not for the main
+    /// thread while a recording runs.
+    public func automaticUID(current: String?, unusable: Set<String>) -> String? {
+        let defaultInput: AudioRouteDetection.Device
+        let inputs: [AudioRouteDetection.Device]
         do {
-            let defaultInput = try routing.describe(try routing.defaultInputDevice(), 1)
+            defaultInput = try routing.describe(try routing.defaultInputDevice(), 1)
             // Lane B records through an aggregate device of Jyst's own, which
             // is listed here like a microphone.
-            let inputs = try routing.allInputDevices().filter { !Self.isLaneBDevice($0) }
-            // A headset that connects, or stays the default after the sound
-            // moved away from it, does not replace a microphone that works.
-            if MicDeviceSelection.isBluetoothHeadset(defaultInput),
-                let inUse = inputs.first(where: { $0.uid == current }),
-                !MicDeviceSelection.isBluetoothHeadset(inUse)
-            {
-                return inUse.uid
+            inputs = try routing.allInputDevices().filter {
+                !Self.isLaneBDevice($0) && !unusable.contains($0.uid)
             }
-            let defaultOutput = (try? routing.defaultOutputDevice()).flatMap {
-                try? routing.describe($0, 0)
-            }
-            selection = MicDeviceSelection.select(
-                defaultInput: defaultInput,
-                defaultOutput: defaultOutput,
-                availableInputs: inputs
-            )
         } catch {
             inputLogger.warning(
                 "SPEC §6.5 picker skipped (route read failed): \(String(describing: error), privacy: .public)"
             )
             return nil
         }
+        // Call apps install virtual devices that are silent unless they run,
+        // so one is used only when it is the default.
+        let others = inputs.filter {
+            !MicDeviceSelection.isBluetoothHeadset($0) && $0.transport != .virtual
+        }
 
+        // A headset that connects, or stays the default after the sound moved
+        // away from it, does not replace a microphone that works.
+        if MicDeviceSelection.isBluetoothHeadset(defaultInput),
+            let inUse = others.first(where: { $0.uid == current })
+        {
+            return inUse.uid
+        }
+
+        guard inputs.contains(where: { $0.uid == defaultInput.uid }) else {
+            // Never a headset that is not even the default: with nothing else
+            // left, the default gets another try.
+            return others.min {
+                MicDeviceSelection.rank(for: $0) < MicDeviceSelection.rank(for: $1)
+            }?.uid
+        }
+
+        let selection = MicDeviceSelection.select(
+            defaultInput: defaultInput,
+            defaultOutput: (try? routing.defaultOutputDevice()).flatMap {
+                try? routing.describe($0, 0)
+            },
+            availableInputs: others
+        )
         switch selection.reason {
         case .preferredBuiltInForBluetoothHeadset:
             inputLogger.info(
