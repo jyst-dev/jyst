@@ -583,6 +583,24 @@ final class MicAutomaticInputTests: XCTestCase {
         XCTAssertTrue(handler.isRecording)
     }
 
+    /// The microphone stalled and a headset connects: it is the way out.
+    func testAHeadsetRescuesACaptureWhoseMicrophoneStalled() throws {
+        let harness = MicWatchdogHarness()
+        defer { harness.tearDown() }
+        let handler = try harness.makeHandler()
+        handler.automaticInput.isReady = { _ in true }
+        handler.automaticInputDeviceUID = { _, unusable in unusable.contains("mic") ? "headset" : "mic" }
+        handler.automaticInput.noteInUse("mic")
+        harness.clock.advance(by: 120) { settle(handler) }
+        XCTAssertEqual(harness.stalls.count, 1)
+
+        handler.handleDefaultInputDeviceChanged()
+        settle(handler)
+
+        XCTAssertTrue(handler.isRecording)
+        XCTAssertEqual(harness.sessions.last?.requestedDeviceUID, "headset")
+    }
+
     func testStoppingRemovesEveryListener() throws {
         let handler = try start()
         XCTAssertTrue(route.isWatched)

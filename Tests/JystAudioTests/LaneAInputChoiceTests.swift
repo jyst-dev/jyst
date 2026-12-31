@@ -132,10 +132,40 @@ struct LaneAInputChoiceTests {
         let mac = Mac(input: Self.airpods, output: Self.airpods, inputs: [Self.airpods, teams])
         let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
         #expect(choice.automaticUID(current: nil, unusable: []) == Self.airpods.uid)
-        #expect(choice.automaticUID(current: teams.uid, unusable: []) == Self.airpods.uid)
 
         mac.change(input: teams, output: Self.airpods, inputs: [Self.airpods, teams])
         #expect(choice.automaticUID(current: nil, unusable: []) == teams.uid)
+    }
+
+    @Test("AirPods that connect do not replace a virtual microphone in use")
+    func virtualMicrophoneInUse() {
+        let krisp = Self.device(7, "Krisp Microphone", .virtual)
+        for output in [Self.speakers, Self.airpods] {
+            let mac = Mac(
+                input: Self.airpods, output: output, inputs: [Self.macbook, Self.airpods, krisp])
+            let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
+            #expect(choice.automaticUID(current: krisp.uid, unusable: []) == krisp.uid)
+        }
+    }
+
+    @Test("A new default that fails leaves the microphone in use")
+    func newDefaultFails() {
+        let interface = Self.device(6, "USB Interface", .usb)
+        let mac = Mac(
+            input: interface, output: Self.speakers, inputs: [Self.macbook, Self.usb, interface])
+        let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
+        #expect(
+            choice.automaticUID(current: Self.usb.uid, unusable: [interface.uid])
+                == Self.usb.uid)
+    }
+
+    @Test("An iPhone that comes into range does not replace AirPods")
+    func nearbyPhone() {
+        let phone = Self.device(5, "iPhone Microphone", .other)
+        let mac = Mac(input: Self.airpods, output: Self.airpods, inputs: [Self.airpods, phone])
+        let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
+        #expect(
+            choice.automaticUID(current: Self.airpods.uid, unusable: []) == Self.airpods.uid)
     }
 
     @Test("Devices that cannot be read give no answer")

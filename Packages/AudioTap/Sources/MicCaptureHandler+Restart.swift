@@ -60,7 +60,10 @@ extension MicCaptureHandler {
         guard case let .restart(deviceUID) = action else { return false }
         guard case let .launchAttempt(generation) = arbiter.withLock({ $0.handle(.deviceChanged) })
         else { return false }
-        if stalled { noteRevival() }
+        if stalled {
+            noteRevival()
+            automaticInput.noteRevival()
+        }
         recordRestart(stalled: stalled, fromConfigurationChange: fromConfigurationChange, reason: reason)
         // A stalled capture's engine was released when it stalled.
         launchRestartAttempt(deviceUID: deviceUID, generation: generation, outgoingReleased: stalled, reviving: stalled)

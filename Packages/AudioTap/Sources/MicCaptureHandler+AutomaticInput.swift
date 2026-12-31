@@ -56,7 +56,7 @@ final class MicAutomaticInput: @unchecked Sendable {
         var current: String?
         /// The rule's microphone the latest attempt opens, nil if it opens another.
         var attempted: String?
-        /// The rule's microphones that were there and did not open. Each try
+        /// Microphones that were there and did not open, or stalled. Each try
         /// cuts a gap, so one is tried again only after it was gone.
         var refused: Set<String> = []
         /// The microphone recorded from last went away since the capture stalled.
@@ -129,6 +129,15 @@ final class MicAutomaticInput: @unchecked Sendable {
         if let configured { unusable.insert(configured) }
         guard let uid = rule?(state.current, unusable), isReady(uid) else { return nil }
         return uid
+    }
+
+    /// A stalled capture is brought back. The microphone it stalled on counts
+    /// as one that refused, unless it was gone since.
+    func noteRevival() {
+        shared.withLock { state in
+            guard !state.wentAway, let current = state.current else { return }
+            state.refused.insert(current)
+        }
     }
 
     /// Whether `uid` may bring back a capture that stalled: another microphone

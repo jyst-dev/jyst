@@ -51,24 +51,28 @@ public struct LaneAInputChoice: Sendable {
             )
             return nil
         }
-        // Call apps install virtual devices that are silent unless they run,
-        // so one is used only when it is the default.
-        let others = inputs.filter {
-            !MicDeviceSelection.isBluetoothHeadset($0) && $0.transport != .virtual
+        // SPEC §6.5's fallbacks. Not the virtual devices call apps install,
+        // which are silent unless those run, nor an iPhone that is nearby.
+        let fallbacks = inputs.filter {
+            !MicDeviceSelection.isBluetoothHeadset($0)
+                && [.builtIn, .usb, .aggregate].contains($0.transport)
         }
+        let defaultIsUsable = inputs.contains { $0.uid == defaultInput.uid }
 
         // A headset that connects, or stays the default after the sound moved
-        // away from it, does not replace a microphone that works.
-        if MicDeviceSelection.isBluetoothHeadset(defaultInput),
-            let inUse = others.first(where: { $0.uid == current })
+        // away from it, does not replace a microphone that works. Nor does a
+        // default input that failed.
+        if !defaultIsUsable || MicDeviceSelection.isBluetoothHeadset(defaultInput),
+            let inUse = inputs.first(where: { $0.uid == current }),
+            !MicDeviceSelection.isBluetoothHeadset(inUse)
         {
             return inUse.uid
         }
 
-        guard inputs.contains(where: { $0.uid == defaultInput.uid }) else {
+        guard defaultIsUsable else {
             // Never a headset that is not even the default: with nothing else
             // left, the default gets another try.
-            return others.min {
+            return fallbacks.min {
                 MicDeviceSelection.rank(for: $0) < MicDeviceSelection.rank(for: $1)
             }?.uid
         }
@@ -78,7 +82,7 @@ public struct LaneAInputChoice: Sendable {
             defaultOutput: (try? routing.defaultOutputDevice()).flatMap {
                 try? routing.describe($0, 0)
             },
-            availableInputs: others
+            availableInputs: fallbacks
         )
         switch selection.reason {
         case .preferredBuiltInForBluetoothHeadset:
