@@ -10,8 +10,9 @@ import os
 /// run from outside that bundle it stands in for the person at the Mac. The
 /// output stays open between markers, as a call app's does.
 ///
-/// Reads `<marker> <host seconds>` lines from stdin and exits when it closes,
-/// so a player cannot outlive the runner.
+/// Reads `<marker> <host seconds>` lines from stdin, and `open` when it was told
+/// to open its output later. Exits when stdin closes, so a player cannot
+/// outlive the runner.
 final class MarkerPlayer: Sendable {
     private struct Cue: Sendable {
         let samples: [Float]
@@ -23,13 +24,19 @@ final class MarkerPlayer: Sendable {
     private let cues = OSAllocatedUnfairLock(initialState: [Cue]())
 
     /// Plays at `level` (0...1). Follows the default output, or stays on
-    /// `deviceUID` when given.
-    static func run(level: Float, deviceUID: String?) throws -> Never {
+    /// `deviceUID` when given. With `opensLater` it has an audio output from
+    /// the start, but plays nothing on it until told to.
+    static func run(level: Float, deviceUID: String?, opensLater: Bool = false) throws -> Never {
         let player = MarkerPlayer()
-        try player.start(deviceUID: deviceUID)
+        let unit = try player.makeOutput(deviceUID: deviceUID)
+        if !opensLater { try check(AudioOutputUnitStart(unit), "start the output unit") }
         print("ready")
         fflush(stdout)
         while let line = readLine() {
+            if line == "open" {
+                try check(AudioOutputUnitStart(unit), "start the output unit")
+                continue
+            }
             let fields = line.split(separator: " ")
             guard fields.count == 2, let id = Int(fields[0]), let at = Double(fields[1]) else {
                 continue
@@ -40,7 +47,7 @@ final class MarkerPlayer: Sendable {
         exit(0)
     }
 
-    private func start(deviceUID: String?) throws {
+    private func makeOutput(deviceUID: String?) throws -> AudioUnit {
         var description = AudioComponentDescription(
             componentType: kAudioUnitType_Output,
             componentSubType: deviceUID == nil
@@ -90,7 +97,7 @@ final class MarkerPlayer: Sendable {
                 &callback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)),
             "set the render callback")
         try check(AudioUnitInitialize(unit), "initialize the output unit")
-        try check(AudioOutputUnitStart(unit), "start the output unit")
+        return unit
     }
 
     /// Places each cue by host time rather than by counting frames, so markers

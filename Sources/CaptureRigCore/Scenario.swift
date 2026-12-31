@@ -13,6 +13,10 @@ public struct Scenario: Sendable {
         public let events: [Event]
         /// Nil: running before the recording starts. Otherwise when it launches.
         public let launchesAt: Double?
+        /// Nil: its audio output is open as soon as it runs, as in a call that
+        /// is under way. Otherwise when it opens; until then the call app
+        /// plays nothing at all, not even silence.
+        public let opensOutputAt: Double?
     }
 
     public enum Change: String, Sendable {
@@ -53,6 +57,13 @@ public struct Scenario: Sendable {
             change: nil,
             duration: 10),
         Scenario(
+            name: "silent-start",
+            summary: "The call app plays nothing for the first seconds",
+            participants: [participant([(1, 5.0), (3, 8.0)], opensOutputAt: 4.0)],
+            localEvents: events([(0, 1.5), (2, 6.5)]),
+            change: nil,
+            duration: 9.5),
+        Scenario(
             name: "microphone-change",
             summary: "The default microphone changes mid-recording",
             participants: [participant([(1, 1.0), (3, 8.0), (5, 10.0)])],
@@ -73,8 +84,9 @@ public struct Scenario: Sendable {
     }
 
     private static func participant(
-        _ pairs: [(Int, Double)], launchesAt: Double? = nil
+        _ pairs: [(Int, Double)], launchesAt: Double? = nil, opensOutputAt: Double? = nil
     ) -> Participant {
-        Participant(events: events(pairs), launchesAt: launchesAt)
+        Participant(
+            events: events(pairs), launchesAt: launchesAt, opensOutputAt: opensOutputAt)
     }
 }
