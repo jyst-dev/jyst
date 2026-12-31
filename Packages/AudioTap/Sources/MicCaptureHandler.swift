@@ -281,7 +281,7 @@ public class MicCaptureHandler: @unchecked Sendable {
         installDeviceChangeListener()
         installConfigChangeObserver()
         watchForConfiguredDevice()
-        checkAutomaticInput()
+        noteAutomaticInputAdopted()
     }
 
     /// Validate the live hardware format and derive a tap format that MATCHES
@@ -312,11 +312,10 @@ public class MicCaptureHandler: @unchecked Sendable {
     ) throws -> MicEngineStart {
         try ensureAttemptIsCurrent(generation)
         // The one call in here that can block forever (issue #588).
-        let automaticUID = deviceUID == nil
-            ? automaticInput.pick(defaultUID: inputListenerRegistrar.readDefaultInputUID) : nil
-        let hwFormat = try session.hardwareFormat(deviceUID: deviceUID ?? automaticUID)
+        let inputUID = inputToOpen(for: deviceUID, generation: generation)
+        let hwFormat = try session.hardwareFormat(deviceUID: inputUID)
         // The outcome is about the configured microphone, not the rule's.
-        if automaticUID == nil { recordPinOutcome(of: session, generation: generation) }
+        if inputUID == deviceUID { recordPinOutcome(of: session, generation: generation) }
         logger.info("Mic hardware format: \(hwFormat.sampleRate) Hz, \(hwFormat.channelCount)ch")
 
         let tapFormat = try validatedTapFormat(for: hwFormat)

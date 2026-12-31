@@ -31,21 +31,31 @@ public struct LaneAInputChoice: Sendable {
         }
     }
 
-    /// The microphone to use when none is chosen, or nil to follow the system
-    /// default input. Also nil when the devices cannot be read, rather than
-    /// blocking the recording. Reads Core Audio, so not for the main thread
-    /// while a recording runs.
-    public func automaticUID() -> String? {
+    /// The microphone to use while the chosen one is not in use, given the one
+    /// recorded from so far. Nil when the devices cannot be read. Reads Core
+    /// Audio, so not for the main thread while a recording runs.
+    public func automaticUID(current: String?) -> String? {
         let selection: MicDeviceSelection.Selection
         do {
             let defaultInput = try routing.describe(try routing.defaultInputDevice(), 1)
+            // Lane B records through an aggregate device of Jyst's own, which
+            // is listed here like a microphone.
+            let inputs = try routing.allInputDevices().filter { !Self.isLaneBDevice($0) }
+            // A headset that connects, or stays the default after the sound
+            // moved away from it, does not replace a microphone that works.
+            if MicDeviceSelection.isBluetoothHeadset(defaultInput),
+                let inUse = inputs.first(where: { $0.uid == current }),
+                !MicDeviceSelection.isBluetoothHeadset(inUse)
+            {
+                return inUse.uid
+            }
             let defaultOutput = (try? routing.defaultOutputDevice()).flatMap {
                 try? routing.describe($0, 0)
             }
             selection = MicDeviceSelection.select(
                 defaultInput: defaultInput,
                 defaultOutput: defaultOutput,
-                availableInputs: (try? routing.allInputDevices()) ?? [defaultInput]
+                availableInputs: inputs
             )
         } catch {
             inputLogger.warning(
@@ -59,14 +69,18 @@ public struct LaneAInputChoice: Sendable {
             inputLogger.info(
                 "Lane A: avoiding BT headset input; recording from \(selection.selectedInput.name, privacy: .public) (uid=\(selection.selectedInput.uid, privacy: .public))"
             )
-            return selection.selectedInput.uid
         case .noBuiltInFallbackAvailable:
             inputLogger.error(
                 "Lane A: BT headset is the only input (headless Mac?) — recording from \(selection.selectedInput.name, privacy: .public); audio will be HFP quality"
             )
-            return nil
         case .defaultIsSafe:
-            return nil
+            break
         }
+        return selection.selectedInput.uid
+    }
+
+    /// `AudioTap` names its devices `audiotap-…`.
+    private static func isLaneBDevice(_ device: AudioRouteDetection.Device) -> Bool {
+        device.transport == .aggregate && device.name.hasPrefix("audiotap-")
     }
 }

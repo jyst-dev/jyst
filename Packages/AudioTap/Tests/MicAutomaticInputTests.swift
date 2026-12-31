@@ -8,7 +8,8 @@ import XCTest
 /// The app's rule for the microphone while none is configured (issue #75 in
 /// Jyst). The handler and the session are the real ones, only the devices are
 /// scripted. The rule here is Jyst's in short: not the headset's microphone
-/// while the headset plays the sound, if there is another one.
+/// while the headset plays the sound or another microphone is in use, if there
+/// is another one.
 @MainActor
 final class MicAutomaticInputTests: XCTestCase {
     private typealias Device = ScriptedInputHAL
@@ -20,6 +21,7 @@ final class MicAutomaticInputTests: XCTestCase {
             var input = ScriptedInputHAL.builtIn
             var headsetPlays = false
             var hasBuiltIn = true
+            var isUnreadable = false
             var onInput: (@Sendable () -> Void)?
             var onOutput: (@Sendable () -> Void)?
             var onDevices: (@Sendable () -> Void)?
@@ -47,11 +49,14 @@ final class MicAutomaticInputTests: XCTestCase {
             )
         }
 
-        var rule: @Sendable () -> String? {
-            {
+        var rule: @Sendable (String?) -> String? {
+            { current in
                 self.state.withLock { state in
-                    state.input == ScriptedInputHAL.headset && state.headsetPlays && state.hasBuiltIn
-                        ? "uid-\(ScriptedInputHAL.builtIn)" : nil
+                    if state.isUnreadable { return nil }
+                    let builtIn = "uid-\(ScriptedInputHAL.builtIn)"
+                    let avoids = state.input == ScriptedInputHAL.headset && state.hasBuiltIn
+                        && (state.headsetPlays || current == builtIn)
+                    return avoids ? builtIn : "uid-\(state.input)"
                 }
             }
         }
@@ -95,6 +100,7 @@ final class MicAutomaticInputTests: XCTestCase {
         handler.deviceReturn.interval = 0.05
         handler.deviceReturn.isReady = { MicInputSession.isReady(uid: $0, hal: scripted) }
         handler.automaticInput.isReady = { MicInputSession.isReady(uid: $0, hal: scripted) }
+        handler.automaticInput.lookInterval = 0.05
         handler.automaticInput.observeDefaultOutput = route.listen(\.onOutput)
         if withRule { handler.automaticInputDeviceUID = route.rule }
         try handler.start(deviceUID: uid)
@@ -170,10 +176,11 @@ final class MicAutomaticInputTests: XCTestCase {
 
     /// The headset records already, and then the sound moves to it as well.
     func testTheOutputMovingToTheHeadsetLeavesItsMicrophone() throws {
+        device.setDefaultInput(Device.headset)
+        route.state.withLock { $0.input = Device.headset }
         let handler = try start()
         defer { handler.stop() }
-        setInput(Device.headset)
-        XCTAssertTrue(wait { isOn(Device.headset, handler) }, "its microphone alone is fine")
+        XCTAssertTrue(isOn(Device.headset, handler), "its microphone alone is fine at the start")
 
         setHeadsetPlays(true)
 
@@ -183,12 +190,13 @@ final class MicAutomaticInputTests: XCTestCase {
     /// The same change, while the headset is still being opened: nothing may
     /// be restarted then, so it is looked at after.
     func testAChangeWhileAnAttemptIsOutIsNotLost() throws {
-        let handler = try start()
-        defer { handler.stop() }
+        device.setDefaultInput(Device.headset)
+        route.state.withLock { $0.input = Device.headset }
         let route = route
         device.whileStarting { route.state.withLock { $0.headsetPlays = true } }
 
-        setInput(Device.headset)
+        let handler = try start()
+        defer { handler.stop() }
 
         XCTAssertTrue(wait { opened.contains(Device.headset) && isOn(Device.builtIn, handler) })
     }
@@ -331,6 +339,129 @@ final class MicAutomaticInputTests: XCTestCase {
         }?()
 
         XCTAssertTrue(wait { isOn(Device.builtIn, handler) })
+    }
+
+    /// The devices cannot be read for a moment. That is no reason to move.
+    func testAFailedReadKeepsTheMicrophoneAndIsRepeated() throws {
+        let handler = try start()
+        defer { handler.stop() }
+        connectUSB()
+        route.state.withLock { $0.isUnreadable = true }
+
+        setInput(Self.usb)
+        settle()
+        XCTAssertEqual(opened, [Device.builtIn])
+
+        route.state.withLock { $0.isUnreadable = false }
+        XCTAssertTrue(wait { isOn(Self.usb, handler) })
+    }
+
+    /// It is the default before it can be opened, and nothing says when it can.
+    func testAMicrophoneThatIsNotReadyYetIsTakenLater() throws {
+        let handler = try start()
+        defer { handler.stop() }
+        connectUSB()
+        device.switchOff(Self.usb)
+
+        setInput(Self.usb)
+        settle()
+        XCTAssertEqual(opened, [Device.builtIn])
+
+        device.reconnect(Self.usb, as: "uid-\(Self.usb)")
+        XCTAssertTrue(wait { isOn(Self.usb, handler) })
+    }
+
+    /// A change of the devices is no reason to try a microphone that refused.
+    func testARefusedMicrophoneIsNotTriedAtEveryChange() throws {
+        device.setDefaultInput(Device.headset)
+        route.state.withLock { $0.input = Device.headset; $0.headsetPlays = true }
+        device.refuseToOpen(Device.builtIn)
+        let handler = try start()
+        defer { handler.stop() }
+
+        for _ in 0 ..< 2 {
+            route.state.withLock { $0.onDevices }?()
+            settle()
+        }
+
+        XCTAssertEqual(opened, [Device.builtIn, Device.headset])
+        XCTAssertTrue(isOn(Device.headset, handler))
+    }
+
+    /// The configured and the rule's microphone refuse: the headset is left.
+    func testTheFirstStartGetsToTheDefaultWhenBothOthersRefuse() throws {
+        connectUSB()
+        device.setDefaultInput(Device.headset)
+        route.state.withLock { $0.input = Device.headset; $0.headsetPlays = true }
+        device.refuseToOpen(Self.usb)
+        device.refuseToOpen(Device.builtIn)
+
+        let handler = try start("uid-\(Self.usb)")
+        defer { handler.stop() }
+
+        XCTAssertTrue(isOn(Device.headset, handler))
+        XCTAssertEqual(opened, [Self.usb, Device.builtIn, Device.headset])
+    }
+
+    /// The same at a restart, which must end too.
+    func testARestartGetsToTheDefaultWhenBothOthersRefuse() throws {
+        connectUSB()
+        let handler = try start("uid-\(Self.usb)")
+        defer { handler.stop() }
+        device.setDefaultInput(Device.headset)
+        route.state.withLock { $0.input = Device.headset; $0.headsetPlays = true }
+        device.refuseToOpen(Self.usb)
+        device.refuseToOpen(Device.builtIn)
+
+        device.raise(.stoppedAbnormally, on: Self.usb)
+
+        XCTAssertTrue(wait(15) { isOn(Device.headset, handler) })
+        settle()
+        XCTAssertEqual(opened.suffix(2), [Device.builtIn, Device.headset])
+    }
+
+    /// Switched off, its UID resolves for a while longer.
+    func testADeadConfiguredMicrophoneIsReplacedByTheRules() throws {
+        connectUSB()
+        device.setDefaultInput(Device.headset)
+        route.state.withLock { $0.input = Device.headset; $0.headsetPlays = true }
+        let handler = try start("uid-\(Self.usb)")
+        defer { handler.stop() }
+
+        device.switchOff(Self.usb)
+        device.raise(.configuration, on: Self.usb)
+
+        XCTAssertTrue(wait { isOn(Device.builtIn, handler) })
+        XCTAssertFalse(opened.contains(Device.headset))
+    }
+
+    /// The configured one is there but refused, so the rule goes on deciding.
+    func testTheRuleAppliesWhileTheConfiguredMicrophoneRefuses() throws {
+        connectUSB()
+        device.refuseToOpen(Self.usb)
+        device.setDefaultInput(Device.headset)
+        route.state.withLock { $0.input = Device.headset }
+        let handler = try start("uid-\(Self.usb)")
+        defer { handler.stop() }
+        XCTAssertTrue(isOn(Device.headset, handler))
+
+        setHeadsetPlays(true)
+
+        XCTAssertTrue(wait { isOn(Device.builtIn, handler) })
+        XCTAssertEqual(opened, [Self.usb, Device.headset, Device.builtIn], "the refused one is not tried again")
+    }
+
+    /// The sound moves off the headset, which stays the default input.
+    func testTheSoundLeavingTheHeadsetDoesNotOpenItsMicrophone() throws {
+        device.setDefaultInput(Device.headset)
+        route.state.withLock { $0.input = Device.headset; $0.headsetPlays = true }
+        let handler = try start()
+        defer { handler.stop() }
+
+        setHeadsetPlays(false)
+        settle()
+
+        XCTAssertEqual(opened, [Device.builtIn])
     }
 
     func testStoppingRemovesEveryListener() throws {

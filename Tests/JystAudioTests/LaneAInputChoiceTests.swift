@@ -55,28 +55,54 @@ struct LaneAInputChoiceTests {
     func airPodsConnectLater() {
         let mac = Mac(input: Self.macbook, output: Self.speakers, inputs: [Self.macbook])
         let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
-        #expect(choice.automaticUID() == nil)
+        #expect(choice.automaticUID(current: nil) == Self.macbook.uid)
+
+        // Between the two changes, and after both.
+        for output in [Self.speakers, Self.airpods] {
+            mac.change(
+                input: Self.airpods, output: output, inputs: [Self.macbook, Self.airpods])
+            #expect(choice.automaticUID(current: Self.macbook.uid) == Self.macbook.uid)
+        }
+    }
+
+    @Test("AirPods are avoided at the start of a recording")
+    func airPodsAtStart() {
+        let mac = Mac(
+            input: Self.airpods, output: Self.airpods, inputs: [Self.airpods, Self.macbook])
+        let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
+        #expect(choice.automaticUID(current: nil) == Self.macbook.uid)
+    }
+
+    @Test("A USB microphone is followed, and kept when AirPods connect")
+    func usbMicrophone() {
+        let inputs = [Self.macbook, Self.airpods, Self.usb]
+        let mac = Mac(input: Self.usb, output: Self.airpods, inputs: inputs)
+        let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
+        #expect(choice.automaticUID(current: Self.macbook.uid) == Self.usb.uid)
+
+        mac.change(input: Self.airpods, output: Self.airpods, inputs: inputs)
+        #expect(choice.automaticUID(current: Self.usb.uid) == Self.usb.uid)
 
         mac.change(
             input: Self.airpods, output: Self.airpods, inputs: [Self.macbook, Self.airpods])
-        #expect(choice.automaticUID() == Self.macbook.uid)
-
-        mac.change(input: Self.macbook, output: Self.speakers, inputs: [Self.macbook])
-        #expect(choice.automaticUID() == nil)
+        #expect(choice.automaticUID(current: Self.usb.uid) == Self.macbook.uid)
     }
 
-    @Test("A USB microphone is followed, also while AirPods play the sound")
-    func usbMicrophone() {
-        let mac = Mac(
-            input: Self.usb, output: Self.airpods,
-            inputs: [Self.macbook, Self.airpods, Self.usb])
-        #expect(LaneAInputChoice(settingsUID: nil, routing: mac.routing).automaticUID() == nil)
-    }
-
-    @Test("AirPods are recorded when there is no other microphone")
+    @Test("AirPods are recorded when there is no other microphone, not Lane B's own device")
     func onlyAirPods() {
+        let laneB = Self.device(9, "audiotap-123", .aggregate)
+        let mac = Mac(input: Self.airpods, output: Self.airpods, inputs: [Self.airpods, laneB])
+        let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
+        #expect(choice.automaticUID(current: Self.airpods.uid) == Self.airpods.uid)
+    }
+
+    @Test("Devices that cannot be read give no answer")
+    func unreadableDevices() {
         let mac = Mac(input: Self.airpods, output: Self.airpods, inputs: [Self.airpods])
-        #expect(LaneAInputChoice(settingsUID: nil, routing: mac.routing).automaticUID() == nil)
+        var routing = mac.routing
+        routing.allInputDevices = { throw AudioRouteDetection.Error.noDefaultDevice }
+        let choice = LaneAInputChoice(settingsUID: nil, routing: routing)
+        #expect(choice.automaticUID(current: Self.macbook.uid) == nil)
     }
 
     @Test("A microphone chosen in Settings counts only when it is connected")

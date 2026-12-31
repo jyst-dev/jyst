@@ -234,7 +234,7 @@ final class RecordingCoordinator {
             MicRecorder(
                 outputURL: outputURL,
                 preferredInputDeviceUID: input.chosenUID,
-                automaticInputDeviceUID: input.automaticUID)
+                automaticInputDeviceUID: input.automaticUID(current:))
         },
         laneBFactory: @escaping @Sendable (CallTargetDetector.Target, URL) -> LaneBRecording = {
             target, outputURL in

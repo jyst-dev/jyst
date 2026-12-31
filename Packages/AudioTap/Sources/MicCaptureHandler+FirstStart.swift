@@ -63,11 +63,12 @@ extension MicCaptureHandler {
             )
             engine.session.teardown()
             try ensureAttemptIsCurrent(generation)
-            if deviceUID == nil { automaticInput.passOver() }
-            recordPinFailure(.refused, didNotOpen: true)
+            if !automaticInput.noteRefused() { recordPinFailure(.refused, didNotOpen: true) }
             engine.session = sessionFactory()
-            return try startEngine(
-                deviceUID: nil, on: engine.session, generation: generation, onOutputFileCreated: onOutputFileCreated,
+            // Ends: the system default itself is not a pin, and before it each
+            // microphone the app's rule names is tried once.
+            return try startFirstEngine(
+                engine, deviceUID: nil, generation: generation, onOutputFileCreated: onOutputFileCreated,
             )
         }
     }

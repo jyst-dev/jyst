@@ -61,16 +61,16 @@ public final class MicRecorder: LaneARecording, @unchecked Sendable {
     /// `nil` means `automaticInputDeviceUID` decides.
     public let preferredInputDeviceUID: String?
 
-    /// Names the microphone while no pinned one is in use; `nil` from it, or
-    /// without it, means the system default input. Asked at the start and
-    /// again whenever the devices change, off the main thread. Production
-    /// passes `LaneAInputChoice.automaticUID`.
-    private let automaticInputDeviceUID: (@Sendable () -> String?)?
+    /// Names the microphone while no pinned one is in use, given the one
+    /// recorded from so far; without it that is the system default input.
+    /// Asked at the start and again whenever the devices change, off the main
+    /// thread. Production passes `LaneAInputChoice.automaticUID`.
+    private let automaticInputDeviceUID: (@Sendable (_ current: String?) -> String?)?
 
     public init(
         outputURL: URL,
         preferredInputDeviceUID: String? = nil,
-        automaticInputDeviceUID: (@Sendable () -> String?)? = nil
+        automaticInputDeviceUID: (@Sendable (_ current: String?) -> String?)? = nil
     ) {
         self.outputURL = outputURL
         self.preferredInputDeviceUID = preferredInputDeviceUID
