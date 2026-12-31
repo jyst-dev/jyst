@@ -16,6 +16,24 @@ When `docs/SPEC.md` and `AGENTS.md` conflict, `docs/SPEC.md` wins. If either con
 
 `docs/SPEC.md` §2.1 assigns every feature to a version. Features assigned to v0.2.0 or v0.3.0 are intentionally out of v0.1.0 scope. The product vision retains them; they do not move to an earlier version without explicit user approval. Do not build anything listed as *Not planned*.
 
+## Worktrees
+
+Several agents work on Jyst at the same time, so make every change in its own git worktree. Keep the main checkout on `main` and do not switch branches there: that changes the files under every other session.
+
+```bash
+# From the main checkout
+git fetch origin
+git worktree add -b <branch> .claude/worktrees/<name> origin/main
+
+# After the PR is merged
+git worktree remove .claude/worktrees/<name>   # refuses if there is uncommitted work
+git branch -D <branch>                         # squash merges need -D; check the PR is merged first
+```
+
+- **Build output is separate.** Each worktree has its own `.build` and Xcode DerivedData, so the first build is slower.
+- **Run one Jyst at a time.** Every build has the bundle id `dev.jyst.Jyst`, and two running copies both prompt for the same call. Check which one is running before you test, and do not quit a copy that another session started without asking the user.
+- **`.local/` exists only in the main checkout,** because it is git-ignored. Read it from there.
+
 ## Toolchain Commands
 
 ```bash
