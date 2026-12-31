@@ -601,6 +601,21 @@ final class MicAutomaticInputTests: XCTestCase {
         XCTAssertEqual(harness.sessions.last?.requestedDeviceUID, "headset")
     }
 
+    /// The user picks the microphone that refused in System Settings.
+    func testARefusedMicrophoneIsTriedAgainWhenItIsMadeTheDefault() throws {
+        device.setDefaultInput(Device.headset)
+        route.state.withLock { $0.input = Device.headset; $0.headsetPlays = true }
+        device.refuseToOpen(Device.builtIn)
+        let handler = try start()
+        defer { handler.stop() }
+        XCTAssertTrue(isOn(Device.headset, handler))
+        device.openAgain(Device.builtIn)
+
+        setInput(Device.builtIn)
+
+        XCTAssertTrue(wait { isOn(Device.builtIn, handler) })
+    }
+
     func testStoppingRemovesEveryListener() throws {
         let handler = try start()
         XCTAssertTrue(route.isWatched)

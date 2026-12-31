@@ -310,7 +310,7 @@ extension MicCaptureHandler {
     /// engine left to judge, and a change of the input is what they wait for.
     func handleDefaultInputDeviceChanged() {
         recordDefaultInputChange()
-        if noteAutomaticInputChange() { return }
+        if noteAutomaticInputChange(ofDefaultInput: true) { return }
         if isRecording,
            MicConfigurationChangePolicy.decide(session.configurationChangeReading()) == .ignore {
             logger.info("Mic: default input device changed; the pinned engine is not on it, keeping it")

@@ -143,7 +143,7 @@ public enum MicDeviceSelection {
         switch device.transport {
         case .bluetooth, .bluetoothLE:
             return true
-        case .builtIn, .usb:
+        case .builtIn, .usb, .continuity:
             return false
         case .aggregate, .virtual, .other:
             let lowered = device.name.lowercased()
@@ -174,7 +174,7 @@ public enum MicDeviceSelection {
             return looksLikeMic ? 5 : 6
         case .aggregate:
             return 7
-        case .virtual, .other, .bluetooth, .bluetoothLE:
+        case .virtual, .continuity, .other, .bluetooth, .bluetoothLE:
             return Int.max
         }
     }

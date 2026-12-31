@@ -159,9 +159,18 @@ struct LaneAInputChoiceTests {
                 == Self.usb.uid)
     }
 
+    @Test("A Thunderbolt microphone is used instead of AirPods")
+    func thunderboltMicrophone() {
+        let interface = Self.device(6, "Thunderbolt Interface", .other)
+        let mac = Mac(
+            input: Self.airpods, output: Self.airpods, inputs: [Self.airpods, interface])
+        let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
+        #expect(choice.automaticUID(current: nil, unusable: []) == interface.uid)
+    }
+
     @Test("An iPhone that comes into range does not replace AirPods")
     func nearbyPhone() {
-        let phone = Self.device(5, "iPhone Microphone", .other)
+        let phone = Self.device(5, "iPhone Microphone", .continuity)
         let mac = Mac(input: Self.airpods, output: Self.airpods, inputs: [Self.airpods, phone])
         let choice = LaneAInputChoice(settingsUID: nil, routing: mac.routing)
         #expect(

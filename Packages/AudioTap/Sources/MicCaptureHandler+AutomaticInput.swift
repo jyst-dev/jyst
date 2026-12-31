@@ -57,7 +57,8 @@ final class MicAutomaticInput: @unchecked Sendable {
         /// The rule's microphone the latest attempt opens, nil if it opens another.
         var attempted: String?
         /// Microphones that were there and did not open, or stalled. Each try
-        /// cuts a gap, so one is tried again only after it was gone.
+        /// cuts a gap, so one is tried again only after it was gone, or when
+        /// the user makes it the default input.
         var refused: Set<String> = []
         /// The microphone recorded from last went away since the capture stalled.
         var wentAway = false
@@ -140,6 +141,12 @@ final class MicAutomaticInput: @unchecked Sendable {
         }
     }
 
+    /// The user made it the default input, or a device that connected did.
+    fileprivate func noteDefault(_ uid: String?) {
+        guard let uid else { return }
+        _ = shared.withLock { $0.refused.remove(uid) }
+    }
+
     /// Whether `uid` may bring back a capture that stalled: another microphone
     /// than the one it stalled on, or that one after it was gone.
     fileprivate func mayRevive(on uid: String) -> Bool {
@@ -202,8 +209,13 @@ extension MicCaptureHandler {
     /// Returns whether the rule alone answers it for a running recording.
     /// Main queue.
     @discardableResult
-    func noteAutomaticInputChange() -> Bool {
+    func noteAutomaticInputChange(ofDefaultInput: Bool = false) -> Bool {
         guard followsAutomaticInput else { return false }
+        if ofDefaultInput {
+            let (input, readUID) = (automaticInput, inputListenerRegistrar.readDefaultInputUID)
+            // Ahead of the check below, on the same queue.
+            input.queue.async { input.noteDefault(readUID()) }
+        }
         automaticInput.change += 1
         automaticInput.restarts = 0
         automaticInput.looks = 0

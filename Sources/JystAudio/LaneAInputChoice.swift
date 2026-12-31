@@ -51,11 +51,11 @@ public struct LaneAInputChoice: Sendable {
             )
             return nil
         }
-        // SPEC §6.5's fallbacks. Not the virtual devices call apps install,
-        // which are silent unless those run, nor an iPhone that is nearby.
+        // Not the virtual devices call apps install, which are silent unless
+        // those run, nor an iPhone that is nearby.
         let fallbacks = inputs.filter {
             !MicDeviceSelection.isBluetoothHeadset($0)
-                && [.builtIn, .usb, .aggregate].contains($0.transport)
+                && $0.transport != .virtual && $0.transport != .continuity
         }
         let defaultIsUsable = inputs.contains { $0.uid == defaultInput.uid }
 
